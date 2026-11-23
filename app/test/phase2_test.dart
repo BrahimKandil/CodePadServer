@@ -86,15 +86,15 @@ void main() {
     });
 
     test('imports are inserted after the existing import block', () {
-      final content = 'import os\nx = 1\n';
+      const content = 'import os\nx = 1\n';
       expect(importOffset(content, 'python'), 'import os'.length);
       expect(importOffset('x = 1\n', 'python'), 0);
     });
   });
 
   group('highlighter', () {
-    final styles = codeStyles();
     const base = TextStyle(fontFamily: 'monospace', fontSize: 14);
+    final styles = codeStyles(base);
 
     test('python keywords, strings and comments get coloured', () {
       final span = CodeHighlighter.span(

@@ -141,22 +141,21 @@ const kCodePalette = <String, int>{
   'sel': 0xFFF2CC8F,
 };
 
-/// Reused by the editor on every keystroke: the same size always yields the
-/// same seventeen styles, so they are built once per size.
+/// Reused by the editor on every keystroke: the same face always yields the
+/// same seventeen styles, so they are built once per text style.
 ///
-/// Colour only. A token style that changes the face (bold or italic) makes the
-/// overlay resolve a different font than the input layer it sits under, and
-/// the caret then stops lining up with the coloured glyphs.
-final _styleCache = <String, Map<String, TextStyle>>{};
+/// Colour only, and only *on top of* the layer's own text style. A token style
+/// that drops the family, the letter spacing or the size resolves a different
+/// font than the transparent input above it, and the caret then stops sitting
+/// on the coloured glyph - which is exactly what a per-character drift looks
+/// like when measured.
+final _styleCache = <TextStyle, Map<String, TextStyle>>{};
 
-Map<String, TextStyle> codeStyles({double size = 14, double height = 1.5}) {
-  final key = '$size/$height';
-  final hit = _styleCache[key];
+Map<String, TextStyle> codeStyles(TextStyle base) {
+  final hit = _styleCache[base];
   if (hit != null) return hit;
-  final out = kCodePalette.map(
-    (k, v) => MapEntry(k, TextStyle(color: Color(v), fontSize: size, height: height)),
-  );
+  final out = kCodePalette.map((k, v) => MapEntry(k, base.copyWith(color: Color(v))));
   if (_styleCache.length > 8) _styleCache.clear();
-  _styleCache[key] = out;
+  _styleCache[base] = out;
   return out;
 }

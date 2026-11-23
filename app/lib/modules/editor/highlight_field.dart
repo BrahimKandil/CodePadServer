@@ -175,7 +175,7 @@ class _HighlightFieldState extends State<HighlightField> {
       source: text,
       language: widget.language,
       base: base,
-      colors: codeStyles(size: base.fontSize ?? 14, height: base.height ?? 1.5),
+      colors: codeStyles(base),
     );
     final painter = _painter ?? TextPainter(textDirection: TextDirection.ltr);
     painter.text = span;
@@ -207,14 +207,28 @@ class _HighlightFieldState extends State<HighlightField> {
       fontSize: (widget.baseStyle?.fontSize ?? 14).toDouble(),
       height: widget.baseStyle?.height ?? 1.5,
       color: widget.baseStyle?.color ?? kCodeForeground,
+      // Pinning this matters: the input layer inherits the theme's text style,
+      // which adds letter spacing our plain RichText never sees. A quarter
+      // pixel per character is invisible once, then puts the caret past the
+      // glyph it points at by the end of a long line.
+      letterSpacing: widget.baseStyle?.letterSpacing ?? 0,
     );
+    // A plain RichText paints at its own size: unlike a TextField it never
+    // applies the platform text scaling. Without this the caret would follow
+    // the input layer while the coloured glyphs stayed where they were the
+    // moment the user raised the system font size.
+    final scaler = MediaQuery.textScalerOf(context);
+    final scaledSize = scaler.scale(base.fontSize!);
+    final overlayBase = scaledSize == base.fontSize!
+        ? base
+        : base.copyWith(fontSize: scaledSize);
     final text = widget.controller.text;
     final selection = widget.controller.selection;
     final scrolled = widget.scrollController.hasClients ? widget.scrollController.offset : 0.0;
 
     return LayoutBuilder(builder: (context, constraints) {
       final maxWidth = constraints.maxWidth - kCodePadding * 2;
-      final span = _layout(text, base, maxWidth);
+      final span = _layout(text, overlayBase, maxWidth);
       final painter = _painter!;
 
       final caretOffset = _caretOffset(text, selection);
@@ -231,7 +245,7 @@ class _HighlightFieldState extends State<HighlightField> {
           position: Offset(kCodePadding + position.dx, kCodePadding + position.dy - scrolled),
           // The overlay is a fixed height per line, so the popup can be placed
           // without measuring every line of the document.
-          lineHeight: (base.fontSize ?? 14) * (base.height ?? 1.5),
+          lineHeight: overlayBase.fontSize! * overlayBase.height!,
         );
         if (!_sameCaret(_emitted, info)) {
           _emitted = info;
