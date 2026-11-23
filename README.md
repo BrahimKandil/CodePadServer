@@ -14,7 +14,9 @@ codepad/
 ## What it does
 - **Editor**: folders + files, syntax colouring, autocomplete, real-time problem markers (brackets,
   unknown names, missing imports), per-file keyboard input (`stdin`), and a copy of the whole tree on
-  the account so a phone can pick up the laptop's work.
+  the account so a phone can pick up the laptop's work. The console below it is the student's
+  choice: drag the grip to change its height, tap it to fold it away; on a phone it starts folded,
+  because an output bar that eats a third of the screen leaves nothing to type in.
 - **Execution**: python, javascript, java, c, cpp through a sandbox, plus multi-file projects bundled
   server-side; html/css render on the device.
 - **Documentation**: 9 lessons with quizzes; tries and best score are stored per account.
@@ -37,16 +39,33 @@ project folder makes it restart forever.
 ```bash
 cd app
 flutter pub get
-flutter test                                    # 80 tests
+flutter test                                    # 100 tests
 flutter run -d chrome                           # web
 flutter run -d <phone or emulator>              # Android (needs ANDROID_SDK_ROOT)
 ```
-Point the app at your machine if the backend is not on localhost:
+
+### Which backend the app talks to
+The address is chosen **on the device**, so a new Wi-Fi or a new DHCP lease no longer means a new
+build: **Users tab → the server icon → type `192.168.100.10:3000` → Test → Use this address**. It is
+remembered, applied to all five modules at once, and `Back to the built-in address` reverses it.
+
+The built-in address, used only when nobody typed one, can still be set at build time:
 ```bash
 flutter run -d chrome --dart-define=API_BASE=http://localhost:3000
-flutter run -d android --dart-define=API_BASE=http://<PC-LAN-IP>:3000
+flutter build apk --dart-define=API_BASE=http://<PC-LAN-IP>:3000
 ```
-(`10.0.2.2` is already the default for the Android emulator, and `localhost:3000` for web.)
+(`10.0.2.2` is the default for the Android emulator, `localhost:3000` for web.) The phone must be on
+the same network as the PC, and Windows must let port 3000 in:
+`New-NetFirewallRule -DisplayName "CodePad server 3000" -Direction Inbound -LocalPort 3000 -Protocol TCP -Action Allow`
+
+### Hosting the backend
+Vercel was looked at and rejected: this server keeps a SQLite file, loads `better-sqlite3` (a native
+module), and waits on the sandbox for up to a minute. A serverless function has no persistent disk,
+no native SQLite, and a 10 s ceiling on the free plan, so all three would have to be replaced
+(hosted Postgres/Turso, a rewritten `db.js`, an asynchronous run endpoint). Difficulty 4/5, and it
+trades a working demo for a migration. A container host that runs the Express app unchanged
+(Fly.io, Railway, a cheap VPS) is the honest option if a public URL is needed; until then the app
+talks to the LAN address, which the screen above already handles.
 
 On this PC the Git Bash copy of `flutter` fails with `'PowerShell.exe' is not recognized`. Either use
 a normal PowerShell window, or call the cached tool directly:

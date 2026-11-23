@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/server_screen.dart';
 import '../../core/state.dart';
 
 class UsersScreen extends StatefulWidget {
@@ -42,8 +43,27 @@ class _UsersScreenState extends State<UsersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final host = api.baseUrl.replaceFirst(RegExp(r'^https?://'), '');
     return Scaffold(
-      appBar: AppBar(title: const Text('Users')),
+      appBar: AppBar(
+        title: const Text('Users'),
+        actions: [
+          // Which backend this device is talking to, and where to change it:
+          // the first thing that is wrong when a demo fails to log in.
+          Tooltip(
+            message: 'Server: $host',
+            child: IconButton(
+              icon: const Icon(Icons.dns_outlined),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ServerScreen()),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        ],
+      ),
       body: ValueListenableBuilder(
         valueListenable: session,
         builder: (context, user, _) {

@@ -30,6 +30,8 @@ Everything below is marked against what actually works today, not against what w
 - [x] E-04 Persistence (shared_preferences) + unsaved-changes prompt + `stdin` per file (4)
 - [x] E-05 Problems strip: unbalanced brackets, unknown names, missing modules before running
 - [x] E-06 Project upload/download against `/api/projects` (device tree ⇄ account)
+- [x] E-07 Console geometry: drag the grip to change its height, tap it to fold it; folded by
+      default on a phone so the keyboard does not have to share the screen with the output (4)
 
 ## Phase 3 — Execution (Toi)
 - [x] X-01 `/api/exec` proxy → Judge0, language allowlist, size limits, history (8)
@@ -55,10 +57,15 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 80 Dart tests with a stubbed transport + manual curl of every endpoint;
+- [~] I-03 Tests front↔back: 100 Dart tests with a stubbed transport + manual curl of every endpoint;
       an automated end-to-end pass against a live server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
-      typing latency (8)
+      typing latency, and the caret landing a character or two off (the input layer inherited a
+      letter spacing the painted layer never got — now pinned, and guarded by a test that measures
+      both layers at 1× and 1.3× system font scale) (8)
+- [x] I-05 Backend address chosen on the device (Users → server icon → Test / Use this address) and
+      remembered, so a new IP means no rebuild; `--dart-define=API_BASE` stays as the built-in
+      default only. Vercel was assessed and rejected for this backend — see README (6)
 
 ## Phase 7 — Delivery
 - [~] L-01 Debug APK built (all ABIs) + release web bundle built; release APK not yet (4)

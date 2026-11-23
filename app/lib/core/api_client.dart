@@ -12,6 +12,9 @@ class ApiException implements Exception {
 
 // Override at build time for a physical phone on the same Wi-Fi as the server:
 //   flutter run --dart-define=API_BASE=http://<PC-LAN-IP>:3000
+// That is only a starting point: the Server screen can change it on the device,
+// because the address baked in a binary goes stale the moment the router hands
+// the PC a different lease.
 const _apiBaseOverride = String.fromEnvironment('API_BASE');
 
 String _resolveBaseUrl() {
@@ -21,11 +24,41 @@ String _resolveBaseUrl() {
   return 'http://10.0.2.2:3000';
 }
 
+/// The address the app talks to when nothing on this device chose one.
+String get defaultBaseUrl => _resolveBaseUrl();
+
+/// What the student can type into the Server screen, cleaned up: no path, no
+/// trailing slash, scheme added when left out. Null when it is not a host we
+/// could ever call, so the screen can say so instead of saving garbage.
+String? normalizeBaseUrl(String raw) {
+  final trimmed = raw.trim();
+  // A host never contains a space; percent-encoding one into a hostname is
+  // how a half-typed address would silently become a useless saved value.
+  if (trimmed.isEmpty || trimmed.contains(' ')) return null;
+  final withScheme = trimmed.contains('://') ? trimmed : 'http://$trimmed';
+  final uri = Uri.tryParse(withScheme);
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  // A port is not required (443/80 are implied), but a non-numeric one is a
+  // typo, not an address.
+  if (uri.hasPort && uri.port <= 0) return null;
+  final origin = uri.scheme == 'https' && uri.port == 443 || uri.scheme == 'http' && uri.port == 80
+      ? '${uri.scheme}://${uri.host}'
+      : uri.hasPort
+          ? '${uri.scheme}://${uri.host}:${uri.port}'
+          : '${uri.scheme}://${uri.host}';
+  return origin;
+}
+
 class ApiClient {
   ApiClient({String? baseUrl, http.Client? client})
       : baseUrl = baseUrl ?? _resolveBaseUrl(),
         client = client ?? http.Client();
-  final String baseUrl;
+
+  /// Where the backend lives. Writable because the Server screen changes it on
+  /// a running app: rebuilding for a new Wi-Fi address is not an option on a
+  /// phone in front of a jury.
+  String baseUrl;
 
   /// Swappable so the account-sync flows can be driven in tests without a
   /// server; nothing else in the app touches it.

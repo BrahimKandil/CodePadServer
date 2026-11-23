@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'core/app_theme.dart';
+import 'core/server_settings.dart';
 import 'core/state.dart';
 import 'modules/users/users_screen.dart';
 import 'modules/editor/editor_screen.dart';
@@ -12,6 +13,9 @@ Future<void> main() async {
   // Wiring belongs to the application layer: only here are the HTTP client and
   // the session visible together, so no module has to import the other.
   api.onRefreshed = setSession;
+  // Before the first frame: a remembered address must already be in use when
+  // the tabs make their first request.
+  await ServerSettings.restore();
   await restoreSession();
   runApp(const CodePadApp());
 }
