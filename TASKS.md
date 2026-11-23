@@ -1,55 +1,66 @@
 # CodePad — task list (WBS)
 
-Stack: Flutter (Android+Windows) front · Node+Express+SQLite back. Owners: Toi / Mayssem / Rim / Oumaima.
-`[x]` done · `[ ]` todo. Estimates in hours. Critical path: S-05 → B-01/B-02 → X-01 → I-01/I-03.
+Stack: Flutter (web + Android) front · Node+Express+SQLite back · code runs in a Judge0 sandbox.
+Owners: Toi / Mayssem / Rim / Oumaima.
+`[x]` done and verified · `[~]` partially done · `[ ]` todo. Estimates in hours.
+
+Everything below is marked against what actually works today, not against what was planned: a box is
+`[x]` only when someone (or `flutter test`, or a curl against the running server) has seen it work.
 
 ## Phase 0 — Setup
-- [x] S-01 Repo + `codepad/{app,server}` + branches (Toi, 2)
+- [x] S-01 Repo + `codepad/{app,server}` + `.gitignore` (Toi, 2)
 - [x] S-02 Decide stack: Node+Express+SQLite (all, 1)
-- [x] S-03 Server scaffold (Toi, 2) · [ ] Flutter `flutter create` (blocked: Flutter CLI, see README)
-- [ ] S-04 CI: dart format/analyze/test + node lint/test (Toi, 3)
-- [x] S-05 API contract `API.md` (Toi, 4)
-- [ ] S-06 `flutter doctor` Android+Windows green (Toi, 2)
+- [x] S-03 Server scaffold + `flutter create` for both platforms (Toi, 2)
+- [ ] S-04 CI: `dart analyze` + `flutter test` + `node --test` on push (Toi, 3) — runs locally today
+- [x] S-05 API contract `API.md`, kept in sync with the routes (Toi, 4)
+- [~] S-06 `flutter doctor`: Android green (SDK + emulator + licenses), Windows needs Visual Studio (absent) → use web
 
 ## Phase 1 — Backend core + Users (Toi)
-- [x] B-01 Express + SQLite + schema + /health (6)
-- [x] B-02 JWT auth register/login/me (8)
+- [x] B-01 Express + SQLite (WAL) + schema + /health (6)
+- [x] B-02 JWT auth register/login/me + refresh (8)
 - [x] B-03 Validation + error handling + CORS (4)
-- [x] B-04 .env config, no secrets in repo (2)
-- [ ] U-01 Front auth screens + session + role guard (8)
-- [ ] U-02 Front profile + account deletion (4)
+- [x] B-04 `.env.example` config, no secrets in repo, `ADMIN_USERNAMES` bootstrap (2)
+- [x] U-01 Front auth + session that survives a reload + expired-token renewal (8)
+- [~] U-02 Front profile edit + password change + admin roster (4); account deletion deliberately not exposed
 
-## Phase 2 — Editor (Mayssem, front)
-- [ ] E-01 File manager + mono-file templates (8)
-- [ ] E-02 Editor + syntax highlight 4 langs (12)
-- [ ] E-03 Autocomplete / type-ahead (10)
-- [ ] E-04 Local persistence (drift) + unsaved indicator (4)
+## Phase 2 — Editor (Mayssem)
+- [x] E-01 Folders + files + per-language templates (8)
+- [x] E-02 Editor with syntax colouring for 5+ langs, caret-exact overlay, bundled mono font (12)
+- [x] E-03 Autocomplete: language keywords, project symbols, sibling imports, html tags (10)
+- [x] E-04 Persistence (shared_preferences) + unsaved-changes prompt + `stdin` per file (4)
+- [x] E-05 Problems strip: unbalanced brackets, unknown names, missing modules before running
+- [x] E-06 Project upload/download against `/api/projects` (device tree ⇄ account)
 
 ## Phase 3 — Execution (Toi)
-- [ ] X-01 /api/exec proxy → Piston, allowlist, timeout (8)
-- [ ] X-02 History store + list (4)
-- [ ] X-03 Front Run active file + console (8)
-- [ ] X-04 WebView HTML/JS; proxy py/java/cpp (8)
-- [ ] X-05 Front history + re-run (4)
+- [x] X-01 `/api/exec` proxy → Judge0, language allowlist, size limits, history (8)
+- [x] X-02 History store + list + replay of the last run per file (4)
+- [x] X-03 Front Run + console + `stdin` box for the languages that read input (8)
+- [x] X-04 html/css rendered on the device: iframe on web, WebView on Android (APK builds with it)
+- [~] X-05 Multi-file projects bundled server-side (python/java/cpp/c verified against the sandbox);
+      Java is OpenJDK 8 there, and the sandbox has no network, so `!install` has no server-side path
+- [ ] X-06 `!install <pkg>` as a real ephemeral install: needs Python on the device (Pyodide-style
+      runtime in the WebView), an allowlist, visible progress (Toi + Mayssem, 16) — not started
 
 ## Phase 4 — Documentation (Rim)
-- [ ] D-01 /api/docs store + search (4)
-- [ ] D-02 Original content 4 langs + quizzes (20)
-- [ ] D-03 Front docs browser + search + editor link (8)
-- [ ] D-04 Front quiz engine + progress (8)
+- [x] D-01 `/api/docs` store + search + per-slug seeding on boot (4)
+- [x] D-02 Original content for python, javascript, java, cpp, c, html, css + quizzes (20)
+- [x] D-03 Front docs browser + search + "not runnable" note for dart/sql (8)
+- [x] D-04 Front quiz engine + tries/best score stored per account (8)
 
 ## Phase 5 — Forum (Oumaima)
-- [ ] F-01 /api/forum CRUD + votes + moderation (10)
-- [ ] F-02 Front list/detail/composer w/ snippet (10)
-- [ ] F-03 Front votes + tags + admin UI (6)
+- [x] F-01 `/api/forum` threads + replies + votes + delete (10)
+- [x] F-02 Front list/detail/composer with tags and snippet reference (10)
+- [~] F-03 Front votes + tags; no moderation UI yet (admin role check is server-side) (6)
 
 ## Phase 6 — Integration (all)
-- [ ] I-01 Composition root + nav shell + ports (Toi, 6)
-- [ ] I-02 Isolation proofs per module (each, 4)
-- [ ] I-03 Integration tests front↔back (Toi, 6)
-- [ ] I-04 Bug bash + perf (all, 8)
+- [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
+- [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
+- [~] I-03 Tests front↔back: 80 Dart tests with a stubbed transport + manual curl of every endpoint;
+      an automated end-to-end pass against a live server is still missing (6)
+- [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
+      typing latency (8)
 
 ## Phase 7 — Delivery
-- [ ] L-01 APK release + Windows build (Toi, 4)
-- [ ] L-02 Report + manual (each, 6)
-- [ ] L-03 Rehearsal + backup video (all, 4)
+- [~] L-01 Debug APK built (all ABIs) + release web bundle built; release APK not yet (4)
+- [ ] L-02 Report + per-module manual (each, 6)
+- [ ] L-03 Rehearsal + backup video on a phone (all, 4)
