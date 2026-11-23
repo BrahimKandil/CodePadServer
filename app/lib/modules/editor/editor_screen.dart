@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
@@ -46,6 +47,11 @@ class _EditorScreenState extends State<EditorScreen> {
   String? _preview;
   RunResult? _lastRun;
   bool _outputIsHistory = false;
+
+  /// Output panel geometry the user chose. Null means never touched: the phone
+  /// then starts with the console put away, the desktop with a normal one.
+  double? _outputHeight;
+  bool? _outputCollapsed;
 
   CaretInfo? _caret;
   List<Suggestion> _suggestions = const [];
@@ -132,14 +138,39 @@ class _EditorScreenState extends State<EditorScreen> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     final cloud = _readCloudRef(prefs);
+    final layout = _readLayout(prefs);
     setState(() {
       _files = [...data.files];
       _folders = [...data.folders];
       _cloudId = cloud.$1;
       if (cloud.$2.isNotEmpty) _cloudName.text = cloud.$2;
+      _outputHeight = layout.$1;
+      _outputCollapsed = layout.$2;
       _loading = false;
     });
     if (_files.isNotEmpty) _loadIntoEditor(_files.first);
+  }
+
+  static const _layoutKey = 'codepad.layout.v1';
+
+  (double?, bool?) _readLayout(SharedPreferences prefs) {
+    final raw = prefs.getString(_layoutKey);
+    if (raw == null) return (null, null);
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map) return (null, null);
+      return ((data['height'] as num?)?.toDouble(), data['collapsed'] as bool?);
+    } on FormatException {
+      return (null, null);
+    }
+  }
+
+  Future<void> _writeLayout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _layoutKey,
+      jsonEncode({'height': _outputHeight, 'collapsed': _outputCollapsed}),
+    );
   }
 
   static const _cloudKey = 'codepad.cloud.v1';
@@ -1201,15 +1232,75 @@ class _EditorScreenState extends State<EditorScreen> {
       drawer: _buildExplorer(),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                _toolbar(theme),
-                Expanded(child: _editor(theme)),
-                _statusBar(theme),
-                _problems(theme),
-                _outputPanel(theme),
-              ],
+          : LayoutBuilder(builder: (context, box) {
+              final phone = MediaQuery.sizeOf(context).width < 600;
+              // On the phone the console starts put away: a two hundred pixel
+              // output block on a small screen leaves a strip too narrow to
+              // edit code in. Whatever the handle is set to is then respected.
+              final collapsed = _outputCollapsed ?? phone;
+              // Two fifths of the surface is the most the console may keep:
+              // past that what is left of the code is too small to edit in,
+              // which is the complaint the fold exists to answer.
+              final tallest = math.max(kMinOutput, box.maxHeight * .4);
+              final height = collapsed
+                  ? kOutputHeader
+                  : (_outputHeight ?? (_showPreview && _preview != null ? 300.0 : 200.0))
+                      .clamp(kMinOutput, tallest);
+              return Column(
+                children: [
+                  _toolbar(theme),
+                  Expanded(child: _editor(theme)),
+                  _statusBar(theme),
+                  _problems(theme),
+                  _outputHandle(theme, collapsed: collapsed, current: height, tallest: tallest),
+                  _outputPanel(theme, collapsed: collapsed, height: height),
+                ],
+              );
+            }),
+    );
+  }
+
+  /// Height of the console when it is folded: just its header row, which still
+  /// carries the exit code and the run time, so a result is never invisible.
+  static const double kOutputHeader = 54;
+  static const double kMinOutput = 96;
+
+  /// Grip between the code and the console: drag it to give the output more or
+  /// less of the screen, tap it to fold the console away entirely.
+  Widget _outputHandle(
+    ThemeData theme, {
+    required bool collapsed,
+    required double current,
+    required double tallest,
+  }) {
+    void apply(bool folded, double px) {
+      setState(() {
+        _outputCollapsed = folded;
+        if (!folded) _outputHeight = px.clamp(kMinOutput, tallest);
+      });
+      _writeLayout();
+    }
+
+    return GestureDetector(
+      key: const Key('outputHandle'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => apply(!collapsed, current),
+      onVerticalDragUpdate: (d) => apply(false, current - d.delta.dy),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeRow,
+        child: Container(
+          height: 16,
+          alignment: Alignment.center,
+          child: Container(
+            width: 44,
+            height: 4,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.outlineVariant,
+              borderRadius: BorderRadius.circular(2),
             ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1482,11 +1573,19 @@ class _EditorScreenState extends State<EditorScreen> {
             color: _diagnostics.isEmpty ? Colors.green.shade400 : Colors.orange.shade400,
           ),
           const SizedBox(width: 6),
-          Text(label, style: theme.textTheme.labelSmall),
-          const Spacer(),
-          Text(
-            'Ln ${lines.length}, Col ${lines.last.length + 1}   ·   ${text.length} chars   ·   $_language',
-            style: theme.textTheme.labelSmall,
+          Flexible(
+            child: Text(label, style: theme.textTheme.labelSmall, overflow: TextOverflow.ellipsis),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                'Ln ${lines.length}, Col ${lines.last.length + 1}   ·   ${text.length} chars   ·   $_language',
+                style: theme.textTheme.labelSmall,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ),
         ],
       ),
@@ -1580,8 +1679,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _toast('Added: $line');
   }
 
-  Widget _outputPanel(ThemeData theme) {
-    final height = _showPreview && _preview != null ? 300.0 : 200.0;
+  Widget _outputPanel(ThemeData theme, {required bool collapsed, required double height}) {
     return Container(
       height: height,
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
@@ -1592,41 +1690,42 @@ class _EditorScreenState extends State<EditorScreen> {
       ),
       child: Column(
         children: [
-          _outputHeader(theme),
-          if (!(_showPreview && _preview != null) && needsStdin(_current?.language ?? ''))
+          _outputHeader(theme, collapsed: collapsed),
+          if (!collapsed && !(_showPreview && _preview != null) && needsStdin(_current?.language ?? ''))
             _stdinField(theme),
-          Expanded(
-            child: _showPreview && _preview != null
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: HtmlPreview(source: _preview!),
-                    ),
-                  )
-                : Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-                    child: SingleChildScrollView(
-                      child: SelectableText(
-                        _output ?? 'Output appears here after Run.',
-                        style: TextStyle(
-                          fontFamily: kCodeFontFamily,
-                          fontSize: 13,
-                          color: _lastRun != null && !_lastRun!.ok
-                              ? theme.colorScheme.error
-                              : theme.colorScheme.onSurface,
+          if (!collapsed)
+            Expanded(
+              child: _showPreview && _preview != null
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: HtmlPreview(source: _preview!),
+                      ),
+                    )
+                  : Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          _output ?? 'Output appears here after Run.',
+                          style: TextStyle(
+                            fontFamily: kCodeFontFamily,
+                            fontSize: 13,
+                            color: _lastRun != null && !_lastRun!.ok
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.onSurface,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-          ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _outputHeader(ThemeData theme) {
+  Widget _outputHeader(ThemeData theme, {required bool collapsed}) {
     final r = _lastRun;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1678,6 +1777,15 @@ class _EditorScreenState extends State<EditorScreen> {
                 _outputIsHistory = false;
               }),
             ),
+          IconButton(
+            tooltip: collapsed ? 'Open output' : 'Close output',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(collapsed ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 20),
+            onPressed: () {
+              setState(() => _outputCollapsed = !collapsed);
+              _writeLayout();
+            },
+          ),
           ],
         ),
       ),
