@@ -1,0 +1,34 @@
+name: codepad
+description: CodePad - mobile code editor + learning app (Flutter front).
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  shared_preferences: ^2.5.6
+  file_picker: ^13.3.2
+  # A page can only be demonstrated as a page. On the web the preview is an
+  # iframe; on Android and iOS it needs a real engine, and this is the one
+  # dependency that brings it.
+  webview_flutter: ^4.14.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  # The editor paints its text twice (transparent input + coloured overlay).
+  # Both layers must resolve the same face, so the monospace is shipped with
+  # the app instead of left to the platform's "monospace" substitution.
+  fonts:
+    - family: CodePad Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

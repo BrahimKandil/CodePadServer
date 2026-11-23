@@ -1,0 +1,25 @@
+# deps / build
+node_modules/
+build/
+dist/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# secrets / local data
+.env
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+server/data/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# logs
+*.log
