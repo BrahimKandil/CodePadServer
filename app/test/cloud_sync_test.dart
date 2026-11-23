@@ -65,7 +65,7 @@ Future<void> openDrawer(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-void signIn(_FakeServer server, {String token = 'jwt-cloud'}) {
+void _signIn(_FakeServer server, {String token = 'jwt-cloud'}) {
   api.client = server.client;
   if (token.isEmpty) {
     api.token = null;
@@ -95,7 +95,7 @@ void main() {
   testWidgets('saving to the account sends every file with its stdin',
       (tester) async {
     final server = _FakeServer();
-    signIn(server);
+    _signIn(server);
     prefs.setString(
         'codepad.project.v2',
         jsonEncode({
@@ -130,7 +130,7 @@ void main() {
   testWidgets('a project already on the account is updated, not duplicated',
       (tester) async {
     final server = _FakeServer();
-    signIn(server);
+    _signIn(server);
     prefs.setString('codepad.cloud.v1', jsonEncode({'id': 7, 'name': 'Demo'}));
     prefs.setString('codepad.project.v2', jsonEncode({
       'files': [
@@ -153,7 +153,7 @@ void main() {
   testWidgets('opening from the account replaces this device copy',
       (tester) async {
     final server = _FakeServer();
-    signIn(server);
+    _signIn(server);
     prefs.setString('codepad.project.v2', jsonEncode({
       'files': [
         {'path': 'local.py', 'language': 'python', 'content': 'print("mine")'}
@@ -181,7 +181,7 @@ void main() {
 
   testWidgets('saving without an account says what to do', (tester) async {
     final server = _FakeServer();
-    signIn(server, token: '');
+    _signIn(server, token: '');
     prefs.setString('codepad.project.v2', jsonEncode({
       'files': [
         {'path': 'main.py', 'language': 'python', 'content': 'print(1)'}
