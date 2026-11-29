@@ -31,9 +31,24 @@ npm install
 npm start                   # http://localhost:3000
 ```
 Smoke test: `curl http://localhost:3000/health`.
+Server tests: `npm test` (Node's own runner, no dependency).
 Node >= 18. SQLite file auto-created at `server/data/codepad.db` (never committed). Docs and the
 language list seed themselves on boot. Do not use `node --watch`: the SQLite journal inside the
 project folder makes it restart forever.
+
+### Runs wait their turn
+Judge0 CE is free, keyless and shared with the whole world: it starts refusing submissions when too
+many arrive at once, and one student hammering Run can starve a classroom. So `POST /api/exec` does not
+call the sandbox directly — it goes through `server/src/services/sandboxGate.js`, which keeps
+`SANDBOX_MAX_INFLIGHT` (2) submissions alive, never two for the same student, and picks the next one
+round-robin **by student**. The HTTP request waits for its turn, so nothing changes in the app. A
+sandbox 429/5xx is retried twice with a back-off; a wait longer than `SANDBOX_MAX_WAIT_MS` (60 s)
+returns 504 *without* having sent anything; more than `SANDBOX_MAX_QUEUE` (30) waiting returns 503; a
+student who leaves the page has their queued run dropped. `GET /api/exec/queue` shows the counters.
+
+```bash
+SANDBOX_MAX_INFLIGHT=1 SANDBOX_MAX_WAIT_MS=90000 npm start   # a slower network, a longer patience
+```
 
 ## Run the frontend
 ```bash

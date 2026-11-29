@@ -2,6 +2,13 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { config } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
+import {
+  sandboxGate,
+  SandboxBusy,
+  SandboxQueueFull,
+  SandboxWaitTimeout,
+  SandboxRejected,
+} from '../services/sandboxGate.js';
 
 const router = Router();
 
@@ -138,8 +145,15 @@ router.post('/', requireAuth, async (req, res) => {
     ? stdinBody.slice(0, 50_000)
     : undefined;
 
-  try {
-    const r = await fetch(`${config.judge0Url}/submissions?base64_encoded=false&wait=true`, {
+  // The student may close the tab while the run waits for a slot; without this
+  // the sandbox would still pay for a result nobody reads.
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  const submit = () =>
+    fetch(`${config.judge0Url}/submissions?base64_encoded=false&wait=true`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -147,9 +161,34 @@ router.post('/', requireAuth, async (req, res) => {
         source_code: finalSource,
         ...(stdin !== undefined ? { stdin } : {}),
       }),
+      signal: controller.signal,
+    }).then(async (r) => {
+      // 429 and 5xx are the sandbox saying "not right now", which the gate
+      // answers by waiting and retrying instead of failing the run.
+      if (r.status === 429 || r.status >= 500) throw new SandboxBusy();
+      if (!r.ok) throw new SandboxRejected(`sandbox returned ${r.status}`);
+      return r.json();
     });
-    if (!r.ok) return res.status(502).json({ error: `sandbox returned ${r.status}` });
-    const data = await r.json();
+
+  let data;
+  try {
+    data = await sandboxGate.run(req.user.sub, submit, { signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    if (err instanceof SandboxRejected) return res.status(502).json({ error: err.message });
+    if (err instanceof SandboxBusy) {
+      return res.status(502).json({ error: 'The sandbox is busy and refused the run. Try again in a moment.' });
+    }
+    if (err instanceof SandboxQueueFull) {
+      return res.status(503).json({ error: 'Too many runs are waiting already. Try again in a moment.' });
+    }
+    if (err instanceof SandboxWaitTimeout) {
+      return res.status(504).json({ error: 'The sandbox stayed saturated too long. Your run was not sent. Try again.' });
+    }
+    return res.status(502).json({ error: 'sandbox unreachable' });
+  }
+
+  try {
     const stdout = data.stdout ?? '';
     const stderr = [data.compile_output, data.stderr].filter(Boolean).join('\n');
     const exit_code = data.status?.id === 3 ? 0 : (data.status?.id ?? 1);
@@ -160,12 +199,17 @@ router.post('/', requireAuth, async (req, res) => {
 
     res.json({ stdout, stderr, exit_code });
   } catch {
-    return res.status(502).json({ error: 'sandbox unreachable' });
+    return res.status(502).json({ error: 'sandbox returned an unreadable result' });
   }
 });
 
-router.get('/history', requireAuth, (req, res) => {
-  const limit = Math.min(Number(req.query.limit) || 20, 100);
+// Lets the app (and a demo) see what the queue is doing instead of guessing
+// from a slow Run.
+router.get('/queue', requireAuth, (req, res) => {
+  res.json(sandboxGate.stats());
+});
+
+router.get('/history', requireAuth, (req, res) => {  const limit = Math.min(Number(req.query.limit) || 20, 100);
   const items = db.prepare(`SELECT id, language, filename, exit_code, created_at
                             FROM executions WHERE user_id = ? ORDER BY id DESC LIMIT ?`)
     .all(req.user.sub, limit);

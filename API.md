@@ -43,15 +43,24 @@ The editor keeps working offline: this is the hand-off, not the storage it types
 | Method | Path | Auth | Body | Success |
 |---|---|---|---|---|
 | POST | `/api/exec` | Bearer | `{language,filename,source,files?,stdin?}` | 200 `{stdout,stderr,exit_code}` |
+| GET | `/api/exec/queue` | Bearer | – | 200 `{inflight,queued,maxInflight,served,retried,refused,cancelled,timedOut}` |
 | GET | `/api/exec/history` | Bearer | `?limit=` | 200 `{items:[...]}` |
 
 `language` allowlist: `python`, `javascript`, `java`, `cpp`, `c`, `html` (html is rendered on the
 device, never sent). `stdin` is the text the program reads with `input()`, `Scanner.nextLine()`,
 `scanf`…; the app only sends it for those languages. `files` carries sibling files, which the server
 bundles into one source (the sandbox compiles a single file). The server forwards to Judge0 CE;
-neither the sandbox URL nor any key is ever in the Flutter app. 400 unsupported language, 502 sandbox
-unreachable. Java in the sandbox is OpenJDK 8: no `record`, no `var`. There is no network inside the
-sandbox, so nothing can be installed there.
+neither the sandbox URL nor any key is ever in the Flutter app. 400 unsupported language.
+
+**The run is queued, not fired.** Judge0 CE is free, keyless and shared with everyone, so the server
+keeps at most `SANDBOX_MAX_INFLIGHT` (2) submissions alive, one per student
+(`SANDBOX_PER_USER_RUNNING`), and serves the waiting ones round-robin by student. The HTTP request
+simply waits for its turn, so the app needs no change. 429/5xx from the sandbox is retried twice with
+a short back-off before the student sees anything. If the wait exceeds `SANDBOX_MAX_WAIT_MS` (60 s)
+the run is **not** sent and the answer is 504; if more than `SANDBOX_MAX_QUEUE` (30) are already
+waiting the answer is 503; if the student leaves the page the queued run is dropped. 502 = the sandbox
+answered with an error. Java in the sandbox is OpenJDK 8: no `record`, no `var`. There is no network
+inside the sandbox, so nothing can be installed there.
 
 ## Documentation — owner: Rim
 | Method | Path | Auth | Body | Success |
