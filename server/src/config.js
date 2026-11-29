@@ -21,6 +21,25 @@ export const config = {
     retryAttempts: Number(process.env.SANDBOX_RETRY_ATTEMPTS || 2),
     retryBaseMs: Number(process.env.SANDBOX_RETRY_BASE_MS || 700),
   },
+  // Ephemeral per-student libraries. The sandbox takes one source string and has
+  // no network, so a "package" here is really text we paste into that string,
+  // which makes the budget a character budget, and 2 h of no Run is the lease.
+  libs: {
+    idleTtlMinutes: Number(process.env.LIBS_IDLE_TTL_MINUTES || 120),
+    maxPerUser: Number(process.env.LIBS_MAX_PER_USER || 5),
+    // Characters a library costs inside the submitted bundle: the source is
+    // deflated and base64'd by libInject, so this is measured on the packed text
+    // and not on the raw file. The ceiling exists because exec.js cannot submit
+    // more than 300 000 characters in total, together with the project itself.
+    maxCostPerPackage: Number(process.env.LIBS_MAX_COST_PER_PACKAGE || 120_000),
+    maxCostPerUser: Number(process.env.LIBS_MAX_COST_PER_USER || 150_000),
+    maxDeps: Number(process.env.LIBS_MAX_DEPS || 8),
+    maxInstallsPerHour: Number(process.env.LIBS_MAX_INSTALLS_PER_HOUR || 10),
+    fetchTimeoutMs: Number(process.env.LIBS_FETCH_TIMEOUT_MS || 20000),
+    // Only these hosts are ever dialed, and only by the server: the phone has no
+    // Python to run pip with, and the sandbox cannot download anything itself.
+    hosts: ['pypi.org', 'files.pythonhosted.org', 'registry.npmjs.org'],
+  },
   // The only way an account can become an admin. Listing usernames here means
   // the role is decided by whoever runs the server, not by whoever registers.
   //   ADMIN_USERNAMES=membre1,membre2 npm start

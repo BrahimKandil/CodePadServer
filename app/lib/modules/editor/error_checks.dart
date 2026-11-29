@@ -379,6 +379,7 @@ int _editDistance(String a, String b, int max) {
 // --------------------------------------------------------------- run output
 
 final _pyNoModule = RegExp(r"No module named '([^']+)'");
+final _jsNoModule = RegExp(r"Cannot find module '([^']*)'");
 final _javaPackage = RegExp(r'package ([\w.]+) does not exist');
 final _javaSymbol = RegExp(r'symbol:[ \t]+(?:class|variable|method|interface)[ \t]+([\w$]+)');
 final _cHeader = RegExp(r'fatal error:[ \t]+(\S+):[ \t]+No such file or directory');
@@ -389,9 +390,10 @@ final _cNotDeclared = RegExp(r"error: '?([A-Za-z_]\w*)'? was not declared in thi
 /// Turns "something is missing" into what CodePad can actually do about it,
 /// printed in the console right under the error.
 ///
-/// The sandbox is offline and ships no third-party packages, so "pip install"
-/// would be advice that cannot work there. What it can do is compile the
-/// project's own files together, and that is the advice given.
+/// The sandbox itself is offline and ships no third-party packages, so "pip
+/// install" would be advice that cannot work there. What does work is the
+/// Libraries panel: the server downloads the package, keeps the source text for
+/// this account only, and pastes it into the submission on the next Run.
 String? runGuidance(String language, String stderr) {
   if (stderr.trim().isEmpty) return null;
   String? one(RegExp re) => re.firstMatch(stderr)?.group(1);
@@ -404,17 +406,38 @@ String? runGuidance(String language, String stderr) {
       final top = mod.split('.').first;
       return guide([
         '$top is not in the sandbox: its Python is the standard library only,',
-        'and it has no network, so nothing can be installed into it.',
+        'and it has no network of its own.',
         '',
         'What works here:',
-        '  1. The standard library: math, statistics, json, array, datetime.',
-        '  2. Write what you need in another file of this project and import it',
+        '  1. Install it for your account: open Libraries and type',
+        '        !install $top',
+        '     The server fetches it from PyPI and adds it to your next Run.',
+        '     It disappears 2 h after that Run, and only packages written in',
+        '     Python fit - one built from C code (numpy) cannot be used.',
+        '  2. The standard library: math, statistics, json, array, datetime.',
+        '  3. Write what you need in another file of this project and import it',
         '     - every file of the project travels with the file you run:',
         '        helpers.py        def my_function(): ...',
         '        in your file      from helpers import my_function',
-        '  3. On your own machine: pip install $top.',
-        '     "!install $top" would need Python running on the device instead of',
-        '     on the server, and CodePad does not do that yet.',
+      ]);
+    case 'javascript':
+      final mod = one(_jsNoModule);
+      // A relative require is one of the project's own files, and no install
+      // can ever answer for a path that does not exist.
+      if (mod == null || mod.startsWith('.') || mod.startsWith('/')) return null;
+      if (!stderr.contains('MODULE_NOT_FOUND')) return null;
+      return guide([
+        '$mod is not in the sandbox, and the Node it runs has no network.',
+        '',
+        'What works here:',
+        '  1. Install it for your account: open Libraries and type',
+        '        !install $mod',
+        '     The package is fetched from npm and travels inside your next Run.',
+        '     The sandbox runs Node 14 as CommonJS, so require() works and a',
+        '     package that is ES-module-only cannot be installed.',
+        '  2. Node builtins need no install: require("path"), require("zlib"),',
+        '     require("crypto").',
+        '  3. require("./other") is a file of this project - give it that exact name.',
       ]);
     case 'java':
       final pkg = one(_javaPackage);
@@ -426,7 +449,10 @@ String? runGuidance(String language, String stderr) {
           '  1. If the class is yours, keep its .java file in this project and',
           '     import it - project files are compiled together with the one you',
           '     run.',
-          '  2. If it comes from a library, it cannot be installed here.',
+          '  2. To use it from another project, tick its .java files in the',
+          '     Libraries panel and install them under a name.',
+          '  3. A .jar cannot be installed: it is compiled bytecode, and the',
+          '     sandbox only ever receives source text.',
         ]);
       }
       if (!stderr.contains('cannot find symbol')) return null;
@@ -448,9 +474,11 @@ String? runGuidance(String language, String stderr) {
           'What works here:',
           '  1. If it is your own header, add it to this project with that exact',
           '     name: CodePad pastes project headers into the compilation.',
-          '  2. If it is a library header, it is not installed and there is no',
-          '     network in the sandbox to add it.',
-          '  3. Standard headers always work:',
+          '  2. To carry your own header into other projects too, tick it in the',
+          '     Libraries panel and install it as a library.',
+          '  3. A header from a real library cannot be added: only your source',
+          '     text travels into the sandbox, which has no network.',
+          '  4. Standard headers always work:',
           language == 'c'
               ? '     stdio.h, stdlib.h, string.h, math.h'
               : '     iostream, vector, string, algorithm, cmath',

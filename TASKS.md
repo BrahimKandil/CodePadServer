@@ -17,6 +17,11 @@ Everything below is marked against what actually works today, not against what w
 - [x] S-07 Sandbox gate: runs queue behind `SANDBOX_MAX_INFLIGHT`, one per student, round-robin by
   student, transparent retry on 429/5xx, 504 when the wait is too long, queued run dropped when the
   student leaves + `GET /api/exec/queue` (9 `node --test` cases in `server/test/sandboxGate.test.js`)
+- [x] S-08 Ephemeral per-account libraries: `POST /api/libs` fetches a pure-Python wheel or a
+  CommonJS npm package (or the request's own `.java`/`.h`), keeps the source text in `user_libs` for
+  that account only, and pastes it into the next Run; lease of `LIBS_IDLE_TTL_MINUTES` (120) from the
+  last Run that used it, ceilings in packed characters, allowlist of hosts, honest 422/413/409/429;
+  My libraries panel with `!install <package>` in the console (33 `node --test` cases + 14 Dart ones)
 
 ## Phase 1 — Backend core + Users (Toi)
 - [x] B-01 Express + SQLite (WAL) + schema + /health (6)
@@ -60,7 +65,7 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 100 Dart tests with a stubbed transport + 9 `node --test` server tests
+- [~] I-03 Tests front↔back: 117 Dart tests with a stubbed transport + 42 `node --test` server tests
       (the sandbox gate) + manual curl of every endpoint; an automated end-to-end pass against a live
       server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,

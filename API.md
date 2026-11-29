@@ -60,7 +60,42 @@ a short back-off before the student sees anything. If the wait exceeds `SANDBOX_
 the run is **not** sent and the answer is 504; if more than `SANDBOX_MAX_QUEUE` (30) are already
 waiting the answer is 503; if the student leaves the page the queued run is dropped. 502 = the sandbox
 answered with an error. Java in the sandbox is OpenJDK 8: no `record`, no `var`. There is no network
-inside the sandbox, so nothing can be installed there.
+inside the sandbox, so a library has to travel with the program itself — see **Libraries** below.
+A run that carried libraries answers them in `libs:["tabulate"]`, and the console says so.
+
+## Libraries — ephemeral, one account at a time — owner: Toi
+| Method | Path | Auth | Body | Success |
+|---|---|---|---|---|
+| GET | `/api/libs` | Bearer | `?language=` | 200 `{items:[…],budget:{packages,packed_characters,used,idle_minutes}}` |
+| POST | `/api/libs` | Bearer | `{language,name,version?,files?}` | 201 `{name,version,language,packages,files,chars,cost,minutes_left,note}` |
+| POST | `/api/libs/:name/renew` | Bearer | `?language=` | 200 `{name,minutes_left}` |
+| DELETE | `/api/libs/:name` | Bearer | `?language=` | 200 `{removed:<name>}` |
+
+A library is **not** installed anywhere: the server reads the package from an allowlist of hosts
+(`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`), keeps only its source text as
+`[{path,text}]` in `user_libs`, and on every Run pastes it into the single source string the sandbox
+accepts. Python gets a `sys.meta_path` finder so `import x` and `from x.y import z` resolve;
+JavaScript gets a CommonJS loader so `require('x')` resolves; Java/C/C++ have no registry, so their
+"library" is the `.java` / `.h` files the request itself carries.
+
+What that makes impossible, and the status that says so:
+
+| Case | Answer |
+|---|---|
+| package needs a compiler (numpy, any `.so`/`.pyd`/`.node`) | 422 — pure source only |
+| `.jar` / `.class` offered as a Java library | 422 — bytecode cannot travel |
+| npm package whose `type` is `module` | 422 — the sandbox runs CommonJS |
+| name shadows a stdlib / Node builtin module | 422 — your import would break |
+| one package over `LIBS_MAX_COST_PER_PACKAGE` (120 000 packed chars) | 413 |
+| account over `LIBS_MAX_COST_PER_USER` (150 000) or `LIBS_MAX_PER_USER` (5) packages | 413 / 409 |
+| more than `LIBS_MAX_INSTALLS_PER_HOUR` (10) in an hour | 429 |
+| host that is not on the allowlist | 403, never dialed |
+
+`cost` is characters **after deflate+base64**, which is what a submission actually pays; the raw
+`chars` are 3-4× larger. The lease is `LIBS_IDLE_TTL_MINUTES` (120) counted from the last Run that
+used the library — `expires_at` moves on its own, `renew` moves it without running. Nothing is shared:
+every query is filtered by `user_id`, and another account importing the same package gets the honest
+`ModuleNotFoundError`. `GET /api/libs` also prunes rows whose lease ended.
 
 ## Documentation — owner: Rim
 | Method | Path | Auth | Body | Success |

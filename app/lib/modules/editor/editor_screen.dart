@@ -12,6 +12,7 @@ import 'code_analysis.dart';
 import 'error_checks.dart';
 import 'highlight_field.dart';
 import 'html_assembler.dart';
+import 'libraries_panel.dart';
 import 'project.dart';
 
 class EditorScreen extends StatefulWidget {
@@ -47,6 +48,10 @@ class _EditorScreenState extends State<EditorScreen> {
   String? _preview;
   RunResult? _lastRun;
   bool _outputIsHistory = false;
+
+  /// Libraries the server folded into the last Run. Not stored with the file:
+  /// it describes one submission, and it is gone as soon as the lease is.
+  List<String> _lastLibs = const [];
 
   /// Output panel geometry the user chose. Null means never touched: the phone
   /// then starts with the console put away, the desktop with a normal one.
@@ -393,6 +398,9 @@ class _EditorScreenState extends State<EditorScreen> {
       _lastRun = f.lastRun;
       _output = f.lastRun?.output;
       _preview = f.lastRun?.preview;
+      // Which libraries a run carried is not stored with the file, so a cached
+      // result must not claim the packages of the file that was open before.
+      _lastLibs = const [];
       _outputIsHistory = f.lastRun != null;
       _showPreview = f.lastRun != null && f.language == 'html';
       _caret = null;
@@ -867,6 +875,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _preview = result.preview;
         _outputIsHistory = false;
         _showPreview = true;
+        _lastLibs = const [];
       });
       _persist();
       return;
@@ -878,6 +887,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _preview = null;
       _showPreview = false;
       _outputIsHistory = false;
+      _lastLibs = const [];
     });
     final sw = Stopwatch()..start();
     try {
@@ -897,6 +907,7 @@ class _EditorScreenState extends State<EditorScreen> {
       final stdout = (res['stdout'] ?? '') as String;
       var stderr = (res['stderr'] ?? '') as String;
       final exit = (res['exit_code'] as num?)?.toInt() ?? 1;
+      final libs = ((res['libs'] as List?) ?? const []).map((e) => '$e').toList();
       // The sandbox says what is missing; CodePad says what can be done about
       // it, in the same console, so the error is not the end of the message.
       if (stderr.isNotEmpty && exit != 0) {
@@ -913,6 +924,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _replaceFile(f.copyWith(lastRun: result));
         _lastRun = result;
         _output = result.output;
+        _lastLibs = libs;
       });
       _persist();
     } on ApiException catch (e) {
@@ -930,6 +942,18 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  /// The console command that borrows a package for this account. A library is
+  /// text on the server, never software on the phone, so nothing here needs to
+  /// know what the package does - only that the next Run carries it.
+  void _openLibraries() {
+    showLibrariesPanel(
+      context,
+      language: _language,
+      files: _files,
+      currentPath: _currentPath,
+    );
+  }
+
   void _stashError(ProjectFile f, String message, int ms) {
     final result = RunResult(
       output: message,
@@ -941,6 +965,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _replaceFile(f.copyWith(lastRun: result));
       _lastRun = result;
       _output = result.output;
+      _lastLibs = const [];
     });
     _persist();
   }
@@ -1761,11 +1786,24 @@ class _EditorScreenState extends State<EditorScreen> {
             _chip('${r.durationMs} ms', theme.colorScheme.onSurfaceVariant, Icons.timer_outlined),
             const SizedBox(width: 6),
             _chip(_timeLabel(r.ranAt), theme.colorScheme.onSurfaceVariant, Icons.schedule),
+            if (_lastLibs.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              _chip('libs: ${_lastLibs.join(', ')}',
+                  theme.colorScheme.primary, Icons.inventory_2_outlined),
+            ],
           ] else
             Text('No run yet', style: theme.textTheme.labelMedium),
           const SizedBox(width: 8),
           if (_outputIsHistory && r != null)
             Text('last result', style: theme.textTheme.labelSmall),
+          // The console owns !install, so the entry point sits with it rather
+          // than in the toolbar, which has no room left on a phone.
+          IconButton(
+            tooltip: 'Libraries (!install)',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.inventory_2_outlined, size: 18),
+            onPressed: _openLibraries,
+          ),
           if (r != null)
             IconButton(
               tooltip: 'Clear output',

@@ -130,9 +130,38 @@ def walk(node, depth=0):
         "ModuleNotFoundError: No module named 'numpy'",
       );
       expect(hint, contains('numpy is not in the sandbox'));
-      expect(hint, contains('pip install numpy'));
-      expect(hint, contains('from helpers import my_function'));
       expect(hint, contains('!install numpy'));
+      expect(hint, contains('open Libraries'));
+      expect(hint, contains('from helpers import my_function'));
+      expect(hint, isNot(contains('pip install numpy')));
+    });
+
+    test('a numpy import is told the honest limit about compiled packages', () {
+      final hint = runGuidance('python', "ModuleNotFoundError: No module named 'pandas.core'");
+      expect(hint, contains('!install pandas'));
+      expect(hint, contains('built from C code'));
+    });
+
+    test('javascript asks for the package the sandbox could not find', () {
+      final hint = runGuidance('javascript', '''
+Error: Cannot find module 'ms'
+Require stack:
+- /box/script.js
+  code: 'MODULE_NOT_FOUND',
+''');
+      expect(hint, contains('ms is not in the sandbox'));
+      expect(hint, contains('!install ms'));
+      expect(hint, contains('require("path")'));
+    });
+
+    test('a relative require is a missing file, not a missing package', () {
+      expect(
+        runGuidance('javascript',
+            "Error: Cannot find module './helpers'\n  code: 'MODULE_NOT_FOUND',"),
+        isNull,
+      );
+      // Node builtins answer with the same words and need no install.
+      expect(runGuidance('javascript', 'SyntaxError: Unexpected token'), isNull);
     });
 
     test('java names the symbol the compiler lost', () {

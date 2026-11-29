@@ -2,6 +2,15 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { config } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
+import { libStore } from '../services/libStore.js';
+import {
+  buildJsBootstrap,
+  buildPythonBootstrap,
+  jsTopLevels,
+  usedJsLibs,
+  usedPythonLibs,
+  rewriteJsRequires,
+} from '../services/libInject.js';
 import {
   sandboxGate,
   SandboxBusy,
@@ -117,6 +126,45 @@ function buildNativeBundle(entrySource, siblings) {
   return parts.join('\n');
 }
 
+/// What an installed library really is: text pasted into the one submission the
+/// sandbox accepts, and only for the account that installed it. Python and
+/// JavaScript get an importer (a sys.meta_path finder, a require shim) so the
+/// student writes a normal `import x` / `require('x')`; Java and C/C++ libraries
+/// are their own .java/.h sources, so they enter as siblings and the bundlers
+/// above already know what to do with them.
+function applyLibraries(userId, language, entrySource, bundle) {
+  const libs = libStore.active(userId, language);
+  if (libs.length === 0) return { source: entrySource, bundle, used: [] };
+
+  if (language === 'python') {
+    const used = usedPythonLibs(entrySource, libs);
+    if (used.length === 0) return { source: entrySource, bundle, used: [] };
+    return {
+      source: buildPythonBootstrap(used.flatMap((l) => l.files)) + entrySource,
+      bundle,
+      used: used.map((l) => l.name),
+    };
+  }
+  if (language === 'javascript') {
+    const used = usedJsLibs(entrySource, libs);
+    if (used.length === 0) return { source: entrySource, bundle, used: [] };
+    const files = used.flatMap((l) => l.files);
+    const names = new Set();
+    for (const l of used) for (const n of jsTopLevels(l.files)) names.add(n);
+    return {
+      source: buildJsBootstrap(files) + rewriteJsRequires(entrySource, names),
+      bundle,
+      used: used.map((l) => l.name),
+    };
+  }
+  // java / c / cpp: a library row is a folder of sources, and every row of that
+  // language goes in - they are small, and a header can be included by a file
+  // the bundler only sees later.
+  const extra = libs.flatMap((l) => l.files.map((f) => ({ name: f.path, content: f.text })));
+  if (extra.length === 0) return { source: entrySource, bundle, used: [] };
+  return { source: entrySource, bundle: [...bundle, ...extra], used: libs.map((l) => l.name) };
+}
+
 router.post('/', requireAuth, async (req, res) => {
   const { language, filename, source, files, stdin: stdinBody } = req.body || {};
   if (language === 'html') {
@@ -130,13 +178,22 @@ router.post('/', requireAuth, async (req, res) => {
   if (source.length > 100_000) return res.status(400).json({ error: 'source too large' });
 
   const bundle = Array.isArray(files) ? files : [];
-  let finalSource = source;
-  if (bundle.length > 0) {
-    if (language === 'python') finalSource = buildPythonBundle(source, bundle);
-    else if (language === 'java') finalSource = buildJavaBundle(source, bundle);
-    else if (language === 'cpp' || language === 'c') finalSource = buildNativeBundle(source, bundle);
+  const withLibs = applyLibraries(req.user.sub, language, source, bundle);
+  if (withLibs.used.length > 0) libStore.touch(req.user.sub, language, withLibs.used);
+
+  let finalSource = withLibs.source;
+  const siblings = withLibs.bundle;
+  if (siblings.length > 0) {
+    if (language === 'python') finalSource = buildPythonBundle(finalSource, siblings);
+    else if (language === 'java') finalSource = buildJavaBundle(finalSource, siblings);
+    else if (language === 'cpp' || language === 'c') finalSource = buildNativeBundle(finalSource, siblings);
   }
-  if (finalSource.length > 300_000) return res.status(400).json({ error: 'project too large' });
+  if (finalSource.length > 300_000) {
+    const hint = withLibs.used.length > 0
+      ? ` - the installed libraries (${withLibs.used.join(', ')}) count towards this ceiling too`
+      : '';
+    return res.status(400).json({ error: `project too large${hint}` });
+  }
 
   // Programs that read from the keyboard are half of what a learner writes,
   // and the sandbox closes stdin at once without this field, which surfaces as
@@ -197,7 +254,7 @@ router.post('/', requireAuth, async (req, res) => {
                 VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(req.user.sub, language, filename || lang.file, source, stdout, stderr, exit_code);
 
-    res.json({ stdout, stderr, exit_code });
+    res.json({ stdout, stderr, exit_code, ...(withLibs.used.length > 0 ? { libs: withLibs.used } : {}) });
   } catch {
     return res.status(502).json({ error: 'sandbox returned an unreadable result' });
   }

@@ -109,6 +109,33 @@ const SEED = [
       { q: 'With border-box, a width of 100px includes?', options: ['only content', 'padding and border', 'margin', 'nothing'], a: 1 },
     ],
   },
+  {
+    slug: 'install-libraries', language: 'python', title: 'Libraries: what !install brings, and what it cannot',
+    body: 'A CodePad program runs in a sandbox that has no network and only the ' +
+      'standard library of the language itself, so `import numpy` fails on a ' +
+      'machine that cannot download anything. The Libraries panel answers that for the two ' +
+      'languages that ship packages: type `!install tabulate` and CodePad reads the ' +
+      'package from PyPI (or npm for JavaScript), keeps its source text on your ' +
+      'account alone, and pastes it inside your next Run. `import tabulate` then ' +
+      'works with no other step. ' +
+      'Four things follow from that design. The library is text, not an installation: ' +
+      'a package built from compiled code (numpy, pandas) cannot come along, because ' +
+      'the sandbox would need the binary it compiles to. It belongs to your account: ' +
+      'another student typing the same import still gets ModuleNotFoundError. It is ' +
+      'borrowed: it disappears 2 hours after the last Run that used it, and the panel ' +
+      'shows the time left. And it is paid for in characters — every library costs part ' +
+      'of the submission, so a package that is really a whole framework is refused ' +
+      'before it can make your Run fail. For Java and C/C++ there is no registry: the ' +
+      'panel installs the `.java` and `.h` files of your own project, which is how a ' +
+      'class you wrote in one project reaches the next one. A `.jar` can never be ' +
+      'installed, because it is compiled bytecode and only source text travels.',
+    quiz: [
+      { q: 'After !install tabulate, when does the library disappear?',
+        options: ['at the next restart', '2 h after the last Run that used it', 'never', 'after 5 minutes'], a: 1 },
+      { q: 'Why can numpy not be installed?',
+        options: ['PyPI is down', 'it is written in Python', 'it needs compiled binaries the sandbox lacks', 'it is too popular'], a: 2 },
+    ],
+  },
 ];
 
 /// Idempotent per slug instead of per table: a database created before a page

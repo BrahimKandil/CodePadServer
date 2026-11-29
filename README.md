@@ -50,6 +50,26 @@ student who leaves the page has their queued run dropped. `GET /api/exec/queue` 
 SANDBOX_MAX_INFLIGHT=1 SANDBOX_MAX_WAIT_MS=90000 npm start   # a slower network, a longer patience
 ```
 
+### Libraries a student can borrow
+`POST /api/libs` with `{language:"python",name:"tabulate"}` fetches the package from PyPI, keeps its
+**source text** on that account only, and folds it into every later Run — a Python import hook for
+`import tabulate`, a CommonJS loader for `require("ms")`. Nothing is installed on the server or on the
+phone, the sandbox is still the only thing that executes code, and another account gets a plain
+`ModuleNotFoundError` for the same import. Java and C/C++ take the files of the student's own project
+instead of a registry, because a jar is bytecode and only text travels.
+
+Each library is borrowed: it dies 2 h after the last Run that used it, the panel shows the minutes
+left, and `/api/libs/:name/renew` adds them back. The ceilings exist because a submission is a single
+string of at most 300 000 characters, so a package is paid for in characters, not in disk:
+
+```bash
+LIBS_IDLE_TTL_MINUTES=120 LIBS_MAX_PER_USER=5 \
+LIBS_MAX_COST_PER_PACKAGE=120000 LIBS_MAX_COST_PER_USER=150000 \
+LIBS_MAX_DEPS=8 LIBS_MAX_INSTALLS_PER_HOUR=10 npm start
+```
+
+The app exposes it as the `!install <package>` command line in the console header (My libraries).
+
 ## Run the frontend
 ```bash
 cd app
@@ -106,10 +126,11 @@ Windows desktop builds need Visual Studio, which is not installed here — use w
 - User code only ever runs inside the sandbox — never on the machine hosting the server.
 
 ## Known limits (measured, not guessed)
-- The sandbox has **no network**: `pip install`, Maven or apt anything is impossible there, and a
+- The sandbox has **no network**: `pip install`, Maven or apt anything is impossible *there*, and a
   submission's extra `files` are ignored, which is why multi-file projects are bundled as text.
 - Java in the sandbox is OpenJDK 8 (no `record`, no `var`).
-- Python 3 can only use the standard library, so `numpy`/`pandas` demos must be replaced.
-- `!install <package>` therefore cannot be honoured by the server. The console says so plainly and
-  lists what does work in the sandbox (standard library, sibling files of the project) instead of
-  leaving a bare `ModuleNotFoundError`.
+- A library is therefore source text, never a real install: a package that needs a compiler
+  (`numpy`, `pandas`) is refused with an explanation, and so is a `.jar`, which is bytecode.
+- `!install <package>` works for pure-Python wheels and CommonJS npm packages, and for your own
+  `.java` / `.h` files. `underscore`-style ES-module-only packages and anything bigger than the
+  character budget are not reachable, and the panel says so before wasting the run.

@@ -7,6 +7,7 @@ import execRouter from './routes/exec.js';
 import docsRouter from './routes/docs.js';
 import forumRouter from './routes/forum.js';
 import projectsRouter from './routes/projects.js';
+import libsRouter from './routes/libs.js';
 
 const app = express();
 app.use(cors());
@@ -19,6 +20,7 @@ app.use('/api/exec', execRouter);
 app.use('/api/docs', docsRouter);
 app.use('/api/forum', forumRouter);
 app.use('/api/projects', projectsRouter);
+app.use('/api/libs', libsRouter);
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {
