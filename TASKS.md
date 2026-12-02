@@ -80,3 +80,22 @@ Everything below is marked against what actually works today, not against what w
 - [~] L-01 Debug APK built (all ABIs) + release web bundle built; release APK not yet (4)
 - [ ] L-02 Report + per-module manual (each, 6)
 - [ ] L-03 Rehearsal + backup video on a phone (all, 4)
+
+## Phase 8 — Next (agreed 2026-12-02, cahier des charges §19)
+- [ ] N-01 Shared remote: GitHub repository for the team, one branch per module, review before merge,
+      `git push` at the end of every day. The local repository already has the history; only the
+      remote and the habit are missing (Toi, 2)
+- [ ] N-02 Automatic per-account sync: push the project a few seconds after the last keystroke, on
+      file switch, on backgrounding and on reconnect; visible state `synced / pending / conflict`;
+      never during a run, never a token, and the local copy wins until the server answers (Toi, 8)
+- [ ] N-03 Conflict rule written down before N-02 ships: newest per file wins, server copy kept as a
+      safety copy, the student is asked instead of being overwritten (Toi, 4)
+- [ ] N-04 Public server address (tunnel or small container host) so the demo leaves the school Wi-Fi
+      (Toi, 4)
+- [ ] N-05 Judge0 API key: moves from 2 concurrent runs to a real quota; the queue is already in place
+      so this is configuration, not code (Toi, 1)
+- [ ] N-06 CI: `flutter analyze` + `flutter test` + `node --test` on push (= S-04, needs N-01) (2)
+- [ ] N-07 Compiled libraries (numpy, pandas): needs a real runtime, Pyodide in the web page or the
+      WebView, or a self-hosted sandbox. Out of scope until the graded part is safe (X-06, 16)
+- [ ] N-08 Remainder of the editor + forum moderation UI (E-15 tabs, search/replace, F-03) (12)
+
