@@ -35,6 +35,9 @@ Server tests: `npm test` (Node's own runner, no dependency).
 Demo content for the Forum tab: `npm run seed:demo` adds 8 threads with replies and votes under four
 student accounts (`sami`, `nour`, `yasmine`, `karim`, password `Demo1234!`). It is idempotent and never
 runs on boot, so a graded database cannot gain fake posts by itself.
+What the database holds: `npm run db:inspect` (or `npm run db:inspect -- users 20`) prints every table
+from the file, read-only. Columns whose name looks like a credential are dropped and long text is cut,
+so a terminal screenshot is safe to put in a report.
 Node >= 18. SQLite file auto-created at `server/data/codepad.db` (never committed). Docs and the
 language list seed themselves on boot. Do not use `node --watch`: the SQLite journal inside the
 project folder makes it restart forever.

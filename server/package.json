@@ -9,6 +9,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "seed:demo": "node src/seed/demo.js",
+    "db:inspect": "node src/tools/inspectDb.js",
     "test": "node --test test/"
   },
   "engines": {
