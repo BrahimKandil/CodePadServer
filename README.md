@@ -19,7 +19,7 @@ codepad/
   because an output bar that eats a third of the screen leaves nothing to type in.
 - **Execution**: python, javascript, java, c, cpp through a sandbox, plus multi-file projects bundled
   server-side; html/css render on the device.
-- **Documentation**: 9 lessons with quizzes; tries and best score are stored per account.
+- **Documentation**: 16 lessons with quizzes; tries and best score are stored per account.
 - **Users**: register/login, profile editing, password change, admin roster.
 - **Forum**: threads, replies, votes.
 
@@ -32,6 +32,9 @@ npm start                   # http://localhost:3000
 ```
 Smoke test: `curl http://localhost:3000/health`.
 Server tests: `npm test` (Node's own runner, no dependency).
+Demo content for the Forum tab: `npm run seed:demo` adds 8 threads with replies and votes under four
+student accounts (`sami`, `nour`, `yasmine`, `karim`, password `Demo1234!`). It is idempotent and never
+runs on boot, so a graded database cannot gain fake posts by itself.
 Node >= 18. SQLite file auto-created at `server/data/codepad.db` (never committed). Docs and the
 language list seed themselves on boot. Do not use `node --watch`: the SQLite journal inside the
 project folder makes it restart forever.

@@ -136,6 +136,106 @@ const SEED = [
         options: ['PyPI is down', 'it is written in Python', 'it needs compiled binaries the sandbox lacks', 'it is too popular'], a: 2 },
     ],
   },
+  {
+    slug: 'python-lists-dicts', language: 'python', title: 'Python: lists and dictionaries',
+    body: 'A list is an ordered, changeable sequence: `nums = [3, 1, 2]`, then `nums.append(5)`, ' +
+      '`nums[0]`, `nums[-1]` for the last item, and `nums[1:3]` for a slice that stops before index 3. ' +
+      'A dictionary maps keys to values: `student = {"name": "Amal", "grade": 14}`, read with ' +
+      '`student["name"]`, or safely with `student.get("age", 0)` which returns the default instead of raising. ' +
+      'Iterating a list gives items, iterating a dictionary gives keys, so use ' +
+      '`for key, value in student.items():` to get both. ' +
+      'Lists and dictionaries are mutable, so passing one to a function lets that function change the ' +
+      'caller copy; `sorted(nums)` returns a new list while `nums.sort()` changes it in place.',
+    quiz: [
+      { q: 'Which one returns a new ordered list without changing the original?',
+        options: ['nums.sort()', 'sorted(nums)', 'nums.append()', 'nums.reverse()'], a: 1 },
+      { q: 'How do you loop over both keys and values of a dict?',
+        options: ['for k, v in d.items():', 'for d:', 'for k, v in d:', 'foreach d as k, v'], a: 0 },
+    ],
+  },
+  {
+    slug: 'java-static-and-main', language: 'java', title: 'Java: why public static void main',
+    body: 'Java runs a program by calling one method with a fixed signature, so the JVM can find it ' +
+      'without an object existing yet. `public` lets the JVM call it from outside the class. ' +
+      '`static` means it belongs to the class itself rather than to an instance, which is why a static ' +
+      'method cannot use an instance field directly. `void` means it returns nothing, and ' +
+      '`String[] args` is the array of command line arguments. ' +
+      'Every file that runs in CodePad must declare the class as `public class Main`, because the sandbox ' +
+      'compiles the bundled source under that name. Statements end with a semicolon, and a variable must ' +
+      'declare its type once: `int count = 4;`.',
+    quiz: [
+      { q: 'Why must main be static?',
+        options: ['it is faster', 'no object exists when the JVM calls it', 'it prints nothing', 'Java requires every method to be static'], a: 1 },
+      { q: 'In CodePad the Java class must be named',
+        options: ['Program', 'Application', 'Main', 'any name'], a: 2 },
+    ],
+  },
+  {
+    slug: 'cpp-references-const', language: 'cpp', title: 'C++: value, reference, const reference',
+    body: 'C++ lets you choose what a parameter receives. `void f(Student s)` copies the object, so the ' +
+      'caller keeps its own value, and copying is wasted work for a big object. ' +
+      '`void f(Student& s)` binds a reference, so the function edits the original. ' +
+      '`void f(const Student& s)` also binds the original but forbids changing it, which is the usual way ' +
+      'to pass a class you only want to read. `std::cout << a << b;` chains through `operator<<`, and ' +
+      '`#include <iostream>` must be present in the file that uses it. ' +
+      'In CodePad a `#include "myheader.h"` is resolved against the other files of your project, so a ' +
+      'declaration can live in one file and the definition in another.',
+    quiz: [
+      { q: 'Which signature edits the caller object?',
+        options: ['void f(Student s)', 'void f(Student& s)', 'void f(const Student& s)', 'void f()'], a: 1 },
+      { q: 'Which header is needed for std::cout?',
+        options: ['<stdio.h>', '<string>', '<iostream>', '<cmath>'], a: 2 },
+    ],
+  },
+  {
+    slug: 'c-strings-arrays', language: 'c', title: 'C: arrays do not know their length',
+    body: 'In C an array is a run of values in memory and `sizeof(arr)` is bytes, not elements, so the ' +
+      'length must be carried beside it: `int sum(int* a, int n)`. A string is a `char` array whose end is ' +
+      'marked by the byte 0, written `\\0`; that terminating byte is why `char name[5] = "hello";` does not ' +
+      'fit, and why `strlen` counts bytes until it finds it. Reading past the end of an array is not caught ' +
+      'at run time: it is undefined behaviour, so the program may print garbage or crash later. ' +
+      '`scanf("%d", &x)` needs the address of `x`, while `printf("%d", x)` wants the value — forgetting the ' +
+      '`&` is the most common first bug in C.',
+    quiz: [
+      { q: 'What marks the end of a C string?',
+        options: ['a length stored first', 'the byte \\0', 'a newline', 'nothing'], a: 1 },
+      { q: 'Which call is correct?',
+        options: ['scanf("%d", x)', 'scanf("%d", &x)', 'scanf(&x, "%d")', 'scanf("%d")'], a: 1 },
+    ],
+  },
+  {
+    slug: 'js-array-methods', language: 'javascript', title: 'JavaScript: map, filter, reduce',
+    body: '`map` builds a new array by transforming every element, `filter` keeps the elements for which a ' +
+      'test returns true, and `reduce` folds the array into one value. All three take a function: ' +
+      '`nums.map(function (n) { return n * 2; })` is the same as `nums.map(n => n * 2)`. ' +
+      'None of them changes the original array, so `const even = nums.filter(n => n % 2 === 0)` keeps `nums` ' +
+      'intact. `reduce` needs an initial value to be safe on an empty array: ' +
+      '`nums.reduce((total, n) => total + n, 0)`. In CodePad JavaScript runs as a plain Node script, so a ' +
+      'result must be printed with `console.log`, and `require` resolves built-in modules only unless you ' +
+      'install one with `!install`.',
+    quiz: [
+      { q: 'Which method returns one single value built from the array?',
+        options: ['map', 'filter', 'reduce', 'push'], a: 2 },
+      { q: 'Does filter change the original array?',
+        options: ['yes, always', 'no, it returns a new array', 'only for objects', 'only in Node'], a: 1 },
+    ],
+  },
+  {
+    slug: 'sql-where-joins', language: 'sql', title: 'SQL: filtering rows and joining tables',
+    body: '`SELECT` chooses the columns, `FROM` the table, and `WHERE` the rows that survive the test, so ' +
+      'the order written is not the order evaluated. Comparisons use `=`, `<>`, `<`, and a range is ' +
+      '`BETWEEN 10 AND 20`; text matching uses `LIKE "%ab%"` where `%` stands for anything. ' +
+      'NULL is unknown rather than empty, so `WHERE grade = NULL` matches nothing and you must write ' +
+      '`WHERE grade IS NULL`. A join combines rows that share a key: ' +
+      '`SELECT s.name, g.score FROM students s JOIN grades g ON g.student_id = s.id;`. ' +
+      '`GROUP BY` collapses rows per value and can only be filtered after aggregation with `HAVING`.',
+    quiz: [
+      { q: 'How do you test for a missing value?',
+        options: ['WHERE x = NULL', 'WHERE x IS NULL', 'WHERE x == NULL', 'WHERE NULL x'], a: 1 },
+      { q: 'Which clause filters rows after GROUP BY?',
+        options: ['WHERE', 'HAVING', 'ORDER BY', 'ON'], a: 1 },
+    ],
+  },
 ];
 
 /// Idempotent per slug instead of per table: a database created before a page
