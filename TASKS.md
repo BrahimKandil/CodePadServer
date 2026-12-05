@@ -99,3 +99,25 @@ Everything below is marked against what actually works today, not against what w
       WebView, or a self-hosted sandbox. Out of scope until the graded part is safe (X-06, 16)
 - [ ] N-08 Remainder of the editor + forum moderation UI (E-15 tabs, search/replace, F-03) (12)
 
+## Phase 9 — Demandes du 5 décembre (6 points, decisions taken the same day)
+- [x] R-01 Every tab refetches on each tap: `lib/core/tab_clock.dart` pulses the shell's destination,
+      Forum / Docs / Run reload their own index, Editor deliberately has no index so an unsaved buffer
+      can never be replaced by a background refresh. 7 tests, one of them tapping the real nav bar (6)
+- [x] R-02 Two icons in the explorer root, gated on the connected account: `sync` asks the direction
+      (send the tree to the server / take a project back from it) and refuses politely when signed out;
+      `import` now takes several device files at once and never overwrites a local name (8)
+- [ ] R-03 Backend off SQLite onto MongoDB (decided 2026-12-05): every route, service and the 5 server
+      test files move from synchronous `better-sqlite3` to the async driver. Blocked: MongoDB is not
+      installed on this PC and Atlas needs a connection string only you can create. Local install
+      (winget, needs UAC) or Atlas string — one of the two, then ~1 day of work + full retest (24)
+- [ ] R-04 Admin who monitors and edits everything — both surfaces agreed: an in-app Admin tab visible
+      only when `role == admin`, and a page served by the backend at `/admin`. Server already has the
+      role check and `PATCH /api/auth/users/:id/role`; what is missing is read/write of other users'
+      docs, threads and projects (16)
+- [ ] R-05 numpy for real: Pyodide inside the web build (decided 2026-12-05). Web only, ~35 MB on first
+      load, and it also lifts the 2-run sandbox ceiling for Python/JS. Android keeps Judge0 (20)
+- [ ] R-06 Git tab (6th destination) over the GitHub REST API with a per-account token: push the
+      account project, list/fetch a repo, import a public repo as a project. No git binary, so it works
+      from the browser and the phone (20)
+
+

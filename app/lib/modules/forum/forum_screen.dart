@@ -1,18 +1,27 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/state.dart';
+import '../../core/tab_clock.dart';
 
 class ForumScreen extends StatefulWidget {
-  const ForumScreen({super.key});
+  const ForumScreen({super.key, this.tabIndex = -1});
+  /// Shell position this screen answers to; -1 keeps it immune (tests).
+  final int tabIndex;
   @override
   State<ForumScreen> createState() => _ForumScreenState();
 }
 
-class _ForumScreenState extends State<ForumScreen> {
+class _ForumScreenState extends State<ForumScreen> with ReloadsOnTabTap<ForumScreen> {
   List<dynamic> _items = [];
 
   @override
+  int get tabIndex => widget.tabIndex;
+
+  @override
   void initState() { super.initState(); _load(); }
+
+  @override
+  void reload() => _load();
 
   Future<void> _load() async {
     try {

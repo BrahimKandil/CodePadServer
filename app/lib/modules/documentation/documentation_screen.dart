@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/state.dart';
+import '../../core/tab_clock.dart';
 
 /// What the learner already achieved on this page's quiz. The best score is
 /// shown rather than the last one, so a single lucky pass does not look like
@@ -14,19 +15,30 @@ String _progressLabel(dynamic progress) {
 }
 
 class DocumentationScreen extends StatefulWidget {
-  const DocumentationScreen({super.key});
+  const DocumentationScreen({super.key, this.tabIndex = -1});
+  /// Shell position this screen answers to; -1 keeps it immune (tests).
+  final int tabIndex;
   @override
   State<DocumentationScreen> createState() => _DocumentationScreenState();
 }
 
-class _DocumentationScreenState extends State<DocumentationScreen> {
+class _DocumentationScreenState extends State<DocumentationScreen>
+    with ReloadsOnTabTap<DocumentationScreen> {
   final _search = TextEditingController();
   List<dynamic> _items = [];
+
+  @override
+  int get tabIndex => widget.tabIndex;
 
   @override
   void initState() { super.initState(); _load(); }
   @override
   void dispose() { _search.dispose(); super.dispose(); }
+
+  /// The search box keeps its text across a tab tap, so refreshing re-runs the
+  /// current query instead of silently falling back to the full list.
+  @override
+  void reload() => _load();
 
   Future<void> _load() async {
     try {

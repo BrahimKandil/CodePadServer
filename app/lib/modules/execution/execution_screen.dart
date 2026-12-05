@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/state.dart';
+import '../../core/tab_clock.dart';
 import '../../core/html_preview.dart';
 
 class ExecutionScreen extends StatefulWidget {
-  const ExecutionScreen({super.key});
+  const ExecutionScreen({super.key, this.tabIndex = -1});
+  /// Shell position this screen answers to; -1 keeps it immune (tests).
+  final int tabIndex;
   @override
   State<ExecutionScreen> createState() => _ExecutionScreenState();
 }
 
-class _ExecutionScreenState extends State<ExecutionScreen> {
+class _ExecutionScreenState extends State<ExecutionScreen>
+    with ReloadsOnTabTap<ExecutionScreen> {
   final _stdin = TextEditingController();
   String? _output;
   String? _preview;
@@ -17,10 +21,18 @@ class _ExecutionScreenState extends State<ExecutionScreen> {
   List<dynamic> _history = [];
 
   @override
+  int get tabIndex => widget.tabIndex;
+
+  @override
   void initState() { super.initState(); _loadHistory(); }
 
   @override
   void dispose() { _stdin.dispose(); super.dispose(); }
+
+  /// Only the list is refetched: the output and the input box belong to the run
+  /// the learner is looking at, and a tab tap must not erase them.
+  @override
+  void reload() => _loadHistory();
 
   Future<void> _loadHistory() async {
     if (session.value == null) return;

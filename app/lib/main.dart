@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'core/app_theme.dart';
 import 'core/server_settings.dart';
 import 'core/state.dart';
+import 'core/tab_clock.dart';
 import 'modules/users/users_screen.dart';
 import 'modules/editor/editor_screen.dart';
 import 'modules/execution/execution_screen.dart';
@@ -45,10 +46,12 @@ class _HomeShellState extends State<HomeShell> {
 
   static const _screens = [
     UsersScreen(),
+    // The Editor owns an unsaved buffer, so it is deliberately the one tab
+    // without a tabIndex: a background refresh would throw away typed work.
     EditorScreen(),
-    ExecutionScreen(),
-    DocumentationScreen(),
-    ForumScreen(),
+    ExecutionScreen(tabIndex: 2),
+    DocumentationScreen(tabIndex: 3),
+    ForumScreen(tabIndex: 4),
   ];
 
   @override
@@ -62,7 +65,10 @@ class _HomeShellState extends State<HomeShell> {
           Container(height: 1, color: scheme.outlineVariant.withValues(alpha: .5)),
           NavigationBar(
             selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
+            onDestinationSelected: (i) {
+              setState(() => _index = i);
+              tabClock.select(i);
+            },
             destinations: const [
               NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Users'),
               NavigationDestination(icon: Icon(Icons.code_off), selectedIcon: Icon(Icons.code), label: 'Editor'),

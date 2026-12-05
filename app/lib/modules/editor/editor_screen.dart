@@ -802,34 +802,103 @@ class _EditorScreenState extends State<EditorScreen> {
     _toast('Deleted ${f.path}');
   }
 
+  /// A free path for one device file: an existing name is never overwritten,
+  /// because the copy on this device may be the only version a student has.
+  String _sparePath(String name) {
+    var path = normalizePath(name);
+    if (path.isEmpty) path = 'imported.txt';
+    if (!_files.any((f) => f.path == path)) return path;
+    final dot = path.lastIndexOf('.');
+    final stem = dot > 0 ? path.substring(0, dot) : path;
+    final ext = dot > 0 ? path.substring(dot) : '';
+    var n = 1;
+    var candidate = '$stem-copy$ext';
+    while (_files.any((f) => f.path == candidate)) {
+      n++;
+      candidate = '$stem-copy$n$ext';
+    }
+    return candidate;
+  }
+
+  /// Brings files from this device into the tree. Nothing leaves the phone, so
+  /// this is the half of the hand-off that works without an account.
   Future<void> _import() async {
     try {
-      final pf = await FilePicker.pickFile(type: FileType.any);
-      if (pf == null) return;
-      final bytes = await pf.readAsBytes();
-      final content = utf8.decode(bytes, allowMalformed: true);
-      var path = normalizePath(pf.name);
-      if (path.isEmpty) path = 'imported.txt';
-      if (_files.any((f) => f.path == path)) {
-        final dot = path.lastIndexOf('.');
-        final stem = dot > 0 ? path.substring(0, dot) : path;
-        final ext = dot > 0 ? path.substring(dot) : '';
-        path = '$stem-copy$ext';
-      }
-      final f = ProjectFile(path: path, language: languageForPath(path), content: content);
+      final picked = await FilePicker.pickFiles(type: FileType.any);
+      if (picked.isEmpty) return;
       if (_dirty) {
         final action = await _askSaveChanges(_current?.name ?? 'this file');
         if (action == null) return;
         if (action == 'save' && !_save(silent: true)) return;
       }
-      setState(() => _replaceFile(f));
+      final added = <String>[];
+      for (final pf in picked) {
+        final bytes = await pf.readAsBytes();
+        final path = _sparePath(pf.name);
+        final f = ProjectFile(
+            path: path,
+            language: languageForPath(path),
+            content: utf8.decode(bytes, allowMalformed: true));
+        _replaceFile(f);
+        added.add(path);
+      }
+      if (added.isEmpty) {
+        _toast('None of those files could be read.');
+        return;
+      }
+      final first = _files.firstWhere((f) => f.path == added.first);
       _persist();
-      _loadIntoEditor(f);
+      _loadIntoEditor(first);
       _scaffoldKey.currentState?.closeDrawer();
-      _toast('Imported ${f.path}');
+      _toast(added.length == 1
+          ? 'Imported ${added.first}'
+          : 'Imported ${added.length} files from this device');
     } catch (e) {
       _toast('Import failed: $e');
     }
+  }
+
+  /// The root icon for the account: one tap, then the direction. A real merge
+  /// needs a conflict policy the backend does not have yet, so the screen asks
+  /// instead of guessing which copy of a file the learner wants to keep.
+  Future<void> _syncWithAccount() async {
+    final user = session.value?['username'];
+    if (user == null || api.token == null) {
+      _toast('No account is connected on this device. Sign in in the Users tab '
+          'to sync, or import files from this device instead.');
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text('Sync as $user'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'push'),
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('Send these files to the server'),
+              subtitle: Text('${_files.length} file(s) on this device → account '
+                  'project "${_cloudName.text.trim()}"'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'pull'),
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.cloud_download_outlined),
+              title: const Text('Take the files from the server'),
+              subtitle: const Text('pick a project of this account, this device follows'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (choice == 'push') await _pushProject();
+    if (choice == 'pull') await _pullProject();
   }
 
   Future<void> _run() async {
@@ -1063,8 +1132,9 @@ class _EditorScreenState extends State<EditorScreen> {
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(Icons.create_new_folder_outlined),
                       onPressed: _newFolder),
+                  _accountSyncButton(),
                   IconButton(
-                      tooltip: 'Import file',
+                      tooltip: 'Add files from this device',
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(Icons.file_upload_outlined),
                       onPressed: _import),
@@ -1097,6 +1167,29 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  /// The root icon for the account half of the hand-off. It is built from the
+  /// session rather than from the cached drawer, so signing in or out in the
+  /// Users tab changes what this row offers without the Editor rebuilding.
+  Widget _accountSyncButton() {
+    return ValueListenableBuilder<Map<String, dynamic>?>(
+      valueListenable: session,
+      builder: (context, user, _) {
+        final connected = user != null && api.token != null;
+        final scheme = Theme.of(context).colorScheme;
+        return IconButton(
+          tooltip: connected
+              ? 'Sync as ${user['username']} - send these files to the server '
+                  'or take them back'
+              : 'No account connected - sign in in the Users tab to sync with '
+                  'the server',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.sync_outlined,
+              color: connected ? scheme.primary : scheme.outline),
+          onPressed: _syncWithAccount,
+        );
+      },
+    );
+  }
   /// The bridge between this device's tree and the account's copy of it. The
   /// files themselves keep living in the editor; only the hand-off goes here.
   Widget _cloudSection() {

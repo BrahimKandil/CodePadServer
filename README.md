@@ -80,10 +80,24 @@ The app exposes it as the `!install <package>` command line in the console heade
 ```bash
 cd app
 flutter pub get
-flutter test                                    # 100 tests
+flutter test                                    # 131 tests
 flutter run -d chrome                           # web
 flutter run -d <phone or emulator>              # Android (needs ANDROID_SDK_ROOT)
 ```
+
+### A tab that stays fresh, and the two hand-off icons
+The nav bar keeps every screen mounted, so Forum, Docs and Run now re-read the server
+on **each tap**: they listen to one pulse emitted by `lib/core/tab_clock.dart`, and a
+thread posted from another phone shows up on the second tap. Tapping the tab you are
+already on counts too - that is the gesture a student uses to ask "any answer yet?".
+Editor is deliberately the one tab with no reload: an unsaved buffer is worth more than
+a refresh.
+
+In the explorer root, two icons do the hand-off and both look at who is connected:
+**sync** asks the direction (send this project to the account, or take one of the
+account's projects back), **import** adds files from this device - several at a time, and
+a name that already exists is renamed rather than overwritten. With no account signed in,
+sync says so instead of failing on a server error.
 
 ### Which backend the app talks to
 The address is chosen **on the device**, so a new Wi-Fi or a new DHCP lease no longer means a new
