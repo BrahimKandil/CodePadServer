@@ -10,6 +10,7 @@
     "dev": "node --watch src/index.js",
     "seed:demo": "node src/seed/demo.js",
     "db:inspect": "node src/tools/inspectDb.js",
+    "db:export": "node src/tools/exportJson.js",
     "test": "node --test test/"
   },
   "engines": {
@@ -21,6 +22,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
-    "jsonwebtoken": "^9.0.2"
+    "jsonwebtoken": "^9.0.2",
+    "mongodb": "^5.9.2"
   }
 }
