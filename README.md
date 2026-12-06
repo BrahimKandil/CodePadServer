@@ -1,7 +1,7 @@
 # CodePad
 
-Code editor + learning app. **Front:** Flutter (web + Android). **Back:** Node + Express + SQLite.
-5 standalone modules (Users, Editor, Execution, Documentation, Forum); each owns its screens + API routes + tables.
+Code editor + learning app. **Front:** Flutter (web + Android). **Back:** Node + Express + MongoDB Atlas.
+5 standalone modules (Users, Editor, Execution, Documentation, Forum); each owns its screens + API routes + collections.
 
 ```
 codepad/
@@ -26,21 +26,45 @@ codepad/
 ## Run the backend
 ```bash
 cd server
-cp .env.example .env        # then set JWT_SECRET and ADMIN_USERNAMES=<your username>
+cp .env.example .env        # then set MONGODB_URI, JWT_SECRET and ADMIN_USERNAMES=<your username>
 npm install
 npm start                   # http://localhost:3000
 ```
 Smoke test: `curl http://localhost:3000/health`.
-Server tests: `npm test` (Node's own runner, no dependency).
+Server tests: `npm test` (Node's own runner, 6 files / 59 named cases). It needs the cluster
+reachable: the server has no local database any more, so neither do its tests. The two suites that
+write use their own databases (`codepad_test`, `codepad_api_test`) and clear themselves.
 Demo content for the Forum tab: `npm run seed:demo` adds 8 threads with replies and votes under four
 student accounts (`sami`, `nour`, `yasmine`, `karim`, password `Demo1234!`). It is idempotent and never
 runs on boot, so a graded database cannot gain fake posts by itself.
-What the database holds: `npm run db:inspect` (or `npm run db:inspect -- users 20`) prints every table
-from the file, read-only. Columns whose name looks like a credential are dropped and long text is cut,
-so a terminal screenshot is safe to put in a report.
-Node >= 18. SQLite file auto-created at `server/data/codepad.db` (never committed). Docs and the
-language list seed themselves on boot. Do not use `node --watch`: the SQLite journal inside the
-project folder makes it restart forever.
+What the database holds: `npm run db:inspect` (or `npm run db:inspect -- users 20`) prints every
+collection from the cluster, read-only. Columns whose name looks like a credential are dropped and
+long text is cut, so a terminal screenshot is safe to put in a report.
+Node >= 18. Nothing is created on disk: `npm start` opens the Atlas pool, checks the indexes and only
+then binds the port, so a wrong `MONGODB_URI` fails at boot with a readable message. The documentation
+and the language list seed themselves on that first boot.
+
+### Where the data lives
+One cluster (MongoDB Atlas M0, AWS eu-central-1), one database (`codepad`), eleven collections:
+`users`, `threads`, `replies`, `votes`, `executions`, `docs`, `quiz_attempts`, `projects`,
+`user_libs`, `lib_installs`, `counters`. `src/db.js` is the only file that knows the driver exists.
+
+Three rules keep the Flutter client untouched across the move off SQLite, and they are the reason the
+app did not need a single line changed:
+- **ids stay integers** — `_id` is a number handed out by the `counters` collection (`nextId()`), and
+  `row()` renames it back to `id` on the way out, because the client does `t['id'] as int`;
+- **timestamps stay strings** — `nowStamp()` writes exactly the `YYYY-MM-DD HH:MM:SS` text SQLite
+  produced, so the existing sorts and the library lease still compare as text;
+- **children are embedded, not joined** — a doc carries its `quizzes`, a project carries its `files`.
+  What used to be `quizzes` and `project_files` tables are no longer collections, so a page and its
+  questions come back in one round trip to Frankfurt instead of two.
+
+`npm run db:export` reads the old SQLite file and writes `server/data/backup-<date>.json`;
+`npm run db:import` replays that file into the cluster. It is how this data got into Atlas, and the
+undo is just as plain: the SQLite file was never deleted, so restoring the previous commit puts the
+app back on it. Nothing dumps Atlas yet (the M0 dashboard has an export button for that).
+`mongodb@5.9.2` is pinned on purpose: newer driver lines declare Node >= 20 and crash at import
+on this machine's Node 18.
 
 ### Runs wait their turn
 Judge0 CE is free, keyless and shared with the whole world: it starts refusing submissions when too
@@ -114,13 +138,15 @@ the same network as the PC, and Windows must let port 3000 in:
 `New-NetFirewallRule -DisplayName "CodePad server 3000" -Direction Inbound -LocalPort 3000 -Protocol TCP -Action Allow`
 
 ### Hosting the backend
-Vercel was looked at and rejected: this server keeps a SQLite file, loads `better-sqlite3` (a native
-module), and waits on the sandbox for up to a minute. A serverless function has no persistent disk,
-no native SQLite, and a 10 s ceiling on the free plan, so all three would have to be replaced
-(hosted Postgres/Turso, a rewritten `db.js`, an asynchronous run endpoint). Difficulty 4/5, and it
-trades a working demo for a migration. A container host that runs the Express app unchanged
-(Fly.io, Railway, a cheap VPS) is the honest option if a public URL is needed; until then the app
-talks to the LAN address, which the screen above already handles.
+The database is already public (Atlas), so a phone anywhere can reach the data - what still runs on
+this PC is the Express process. Vercel was looked at and rejected: a serverless function is cold
+started per request, so the sandbox gate (which keeps 2 runs in flight *for the whole process*)
+would restart with every student, and the free plan stops a function at 10 s while a queued run may
+wait a minute. `db:export` also loads `better-sqlite3`, a native module. Fixing that means an
+asynchronous run endpoint (submit, return an id, poll) - difficulty 4/5, and it trades a working demo
+for a rewrite. A host that runs the Express app unchanged (Fly.io, Railway, a cheap VPS) is the honest
+option if a public URL is needed; until then the app talks to the LAN address, which the screen above
+already handles.
 
 On this PC the Git Bash copy of `flutter` fails with `'PowerShell.exe' is not recognized`. Either use
 a normal PowerShell window, or call the cached tool directly:

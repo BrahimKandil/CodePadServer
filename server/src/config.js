@@ -6,6 +6,11 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || 'dev-only-insecure-secret',
   jwtExpires: '7d',
   dbPath: path.resolve(process.cwd(), process.env.DB_PATH || './data/codepad.db'),
+  // The Atlas cluster created for this project. The URI is the only credential
+  // in this file's reach, and it never leaves `.env`: a driver error can echo
+  // the connection string, so nothing must print it.
+  mongoUri: process.env.MONGODB_URI || '',
+  dbName: process.env.MONGODB_DB || 'codepad',
   judge0Url: process.env.JUDGE0_URL || 'https://ce.judge0.com',
   pistonUrl: process.env.PISTON_URL || 'https://emkc.org/api/v2/piston',
   pistonKey: process.env.PISTON_API_KEY || '',

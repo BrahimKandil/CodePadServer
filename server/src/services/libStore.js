@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { config } from '../config.js';
-import { db } from '../db.js';
+import { col, nowStamp } from '../db.js';
 import { readTarGz, readZip } from './archives.js';
 import { jsModuleMap, pythonModules, encodeSource } from './libInject.js';
 
@@ -81,14 +81,9 @@ const canonPy = (name) => String(name).toLowerCase().replace(/[-_.]+/g, '-');
 /// ceiling is about: the importer packs each file as deflate + base64.
 const packedCost = (files) => files.reduce((sum, f) => sum + encodeSource(f.text).length, 0);
 
-function parseFiles(text) {
-  try {
-    const value = JSON.parse(text || '[]');
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
+/// The file list a stored document carries. It is a real array of { path, text }
+/// now (it used to be JSON text in a TEXT column), so this only guards the shape.
+const asFiles = (files) => (Array.isArray(files) ? files : []);
 
 /// Paths are only ever replayed into a submission, never written to disk, but a
 /// `..` inside an archive would still poison the module map, so it is refused.
@@ -122,10 +117,17 @@ function bareRequires(list) {
 }
 
 export function createLibStore(options = {}) {
-  const db = options.db;
   const fetchImpl = options.fetchImpl || fetch;
   const limits = { ...config.libs, ...(options.limits || {}) };
-  const lease = `${limits.idleTtlMinutes} minutes`;
+  const userLibs = () => col('user_libs');
+  const libInstalls = () => col('lib_installs');
+  const MINUTE = 60_000;
+  // A lease is `idleTtlMinutes` from now, written as the same `YYYY-MM-DD HH:MM:SS`
+  // string the old datetime('now', '+N minutes') produced. It still compares as
+  // text: the format is fixed-width and in UTC, so lexicographic order is time
+  // order, and every expiry test below stays a string comparison against nowStamp().
+  const stampIn = (minutes) => nowStamp(new Date(Date.now() + minutes * MINUTE));
+  const expiry = () => stampIn(limits.idleTtlMinutes);
 
   const getJson = async (url, headers = {}) => {
     const body = await get(url, { ...headers, Accept: 'application/json' });
@@ -385,15 +387,18 @@ export function createLibStore(options = {}) {
 
   // ---------- store ----------
 
-  function prune(userId) {
-    db.prepare("DELETE FROM user_libs WHERE user_id = ? AND expires_at <= datetime('now')").run(userId);
-    db.prepare("DELETE FROM lib_installs WHERE user_id = ? AND created_at < datetime('now', '-1 day')").run(userId);
+  async function prune(userId) {
+    await Promise.all([
+      userLibs().deleteMany({ user_id: userId, expires_at: { $lte: nowStamp() } }),
+      libInstalls().deleteMany({ user_id: userId, created_at: { $lt: stampIn(-1440) } }),
+    ]);
   }
 
-  function usedCost(userId, language, exceptName) {
-    return rows(userId, language)
+  async function usedCost(userId, language, exceptName) {
+    const held = await activeRows(userId, language);
+    return held
       .filter((r) => r.name !== exceptName)
-      .reduce((sum, r) => sum + packedCost(parseFiles(r.files)), 0);
+      .reduce((sum, r) => sum + packedCost(asFiles(r.files)), 0);
   }
 
   async function install(userId, body = {}) {
@@ -418,10 +423,9 @@ export function createLibStore(options = {}) {
       throw new LibError('use a short name made of letters, digits, - or _');
     }
 
-    prune(userId);
-    const installs = db
-      .prepare("SELECT COUNT(*) AS n FROM lib_installs WHERE user_id = ? AND created_at > datetime('now', '-60 minutes')")
-      .get(userId).n;
+    await prune(userId);
+    const installs = await libInstalls()
+      .countDocuments({ user_id: userId, created_at: { $gt: stampIn(-60) } });
     if (installs >= limits.maxInstallsPerHour) {
       throw new LibError(
         `you already installed ${limits.maxInstallsPerHour} packages in the last hour. ` +
@@ -429,11 +433,10 @@ export function createLibStore(options = {}) {
         429,
       );
     }
-    const held = db.prepare('SELECT COUNT(*) AS n FROM user_libs WHERE user_id = ? AND language = ?')
-      .get(userId, language).n;
-    const replacing = !!db
-      .prepare('SELECT id FROM user_libs WHERE user_id = ? AND language = ? AND name = ?')
-      .get(userId, language, name);
+    const [held, replacing] = await Promise.all([
+      userLibs().countDocuments({ user_id: userId, language }),
+      userLibs().findOne({ user_id: userId, language, name }, { projection: { _id: 1 } }),
+    ]);
     if (!replacing && held >= limits.maxPerUser) {
       throw new LibError(
         `${limits.maxPerUser} ${language} libraries is the ceiling for one account. Remove one with ` +
@@ -451,7 +454,7 @@ export function createLibStore(options = {}) {
       built = fromSources(language, name, body.files);
     }
 
-    const room = limits.maxCostPerUser - usedCost(userId, language, name);
+    const room = limits.maxCostPerUser - (await usedCost(userId, language, name));
     if (built.cost > room) {
       throw new LibError(
         `${built.name} costs ${built.cost.toLocaleString('en-US')} characters of a submission, and this account has ` +
@@ -461,14 +464,24 @@ export function createLibStore(options = {}) {
       );
     }
 
-    db.prepare(`
-      INSERT INTO user_libs (user_id, name, version, language, files, bytes, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, datetime('now', ?))
-      ON CONFLICT (user_id, name, language) DO UPDATE SET
-        version = excluded.version, files = excluded.files, bytes = excluded.bytes,
-        installed_at = datetime('now'), last_used_at = datetime('now'), expires_at = excluded.expires_at`)
-      .run(userId, name, built.version, language, JSON.stringify(built.files), built.chars, `+${lease}`);
-    db.prepare('INSERT INTO lib_installs (user_id, name) VALUES (?, ?)').run(userId, name);
+    // The old INSERT ... ON CONFLICT (user_id, name, language) DO UPDATE: one
+    // document per (user, name, language), and `files` is a real array of
+    // { path, text } now instead of JSON text in a TEXT column. `bytes` keeps
+    // the raw character count, which is what the quota and the summary report.
+    const stamp = nowStamp();
+    await userLibs().updateOne(
+      { user_id: userId, name, language },
+      { $set: {
+        version: built.version,
+        files: built.files,
+        bytes: built.chars,
+        installed_at: stamp,
+        last_used_at: stamp,
+        expires_at: expiry(),
+      } },
+      { upsert: true },
+    );
+    await libInstalls().insertOne({ user_id: userId, name, created_at: stamp });
 
     return {
       name,
@@ -501,43 +514,42 @@ export function createLibStore(options = {}) {
     };
   }
 
-  function rows(userId, language) {
-    prune(userId);
+  async function activeRows(userId, language) {
+    await prune(userId);
     const wanted = String(language || '').toLowerCase();
-    const where = ['user_id = ?', "expires_at > datetime('now')"];
-    const args = [userId];
-    if (wanted) {
-      where.push('language = ?');
-      args.push(wanted);
-    }
-    return db
-      .prepare(`SELECT name, version, language, files, bytes, installed_at, last_used_at, expires_at
-                FROM user_libs WHERE ${where.join(' AND ')} ORDER BY name`)
-      .all(...args);
+    const query = { user_id: userId, expires_at: { $gt: nowStamp() } };
+    if (wanted) query.language = wanted;
+    return userLibs()
+      .find(query, { projection: {
+        _id: 0, name: 1, version: 1, language: 1, files: 1, bytes: 1,
+        installed_at: 1, last_used_at: 1, expires_at: 1,
+      } })
+      .sort({ name: 1 })
+      .toArray();
   }
 
-  const summarise = (row) => {
-    const files = parseFiles(row.files);
-    const packages = row.language === 'javascript'
+  const summarise = (lib) => {
+    const files = asFiles(lib.files);
+    const packages = lib.language === 'javascript'
       ? [...jsModuleMap(files).topLevels]
       : [...pythonModules(files).topLevels];
     return {
-      name: row.name,
-      version: row.version,
-      language: row.language,
+      name: lib.name,
+      version: lib.version,
+      language: lib.language,
       files: files.length,
-      chars: row.bytes,
+      chars: lib.bytes,
       cost: packedCost(files),
       importable: packages,
-      installed_at: row.installed_at,
-      last_used_at: row.last_used_at,
-      expires_at: row.expires_at,
-      minutes_left: minutesLeft(row.expires_at),
+      installed_at: lib.installed_at,
+      last_used_at: lib.last_used_at,
+      expires_at: lib.expires_at,
+      minutes_left: minutesLeft(lib.expires_at),
     };
   };
 
-  function list(userId, language) {
-    const items = rows(userId, language).map(summarise);
+  async function list(userId, language) {
+    const items = (await activeRows(userId, language)).map(summarise);
     return {
       items,
       budget: {
@@ -549,43 +561,47 @@ export function createLibStore(options = {}) {
     };
   }
 
-  function remove(userId, name, language) {
+  async function remove(userId, name, language) {
     const wanted = String(language || '').toLowerCase();
-    const info = wanted
-      ? db.prepare('DELETE FROM user_libs WHERE user_id = ? AND name = ? AND language = ?')
-        .run(userId, name, wanted)
-      : db.prepare('DELETE FROM user_libs WHERE user_id = ? AND name = ?').run(userId, name);
-    if (info.changes === 0) throw new LibError(`you have no library named ${name}`, 404);
+    const query = wanted
+      ? { user_id: userId, name, language: wanted }
+      : { user_id: userId, name };
+    const { deletedCount } = await userLibs().deleteMany(query);
+    if (deletedCount === 0) throw new LibError(`you have no library named ${name}`, 404);
     return { removed: name };
   }
 
-  function renew(userId, name, language) {
-    prune(userId);
-    const info = db.prepare(`
-      UPDATE user_libs SET expires_at = datetime('now', ?), last_used_at = datetime('now')
-      WHERE user_id = ? AND name = ? AND (? = '' OR language = ?)`)
-      .run(`+${lease}`, userId, name, language || '', language || '');
-    if (info.changes === 0) throw new LibError(`${name} is not installed (or its 2 h ran out)`, 404);
-    return list(userId, language).items.find((i) => i.name === name) || { name, expires_at: null };
+  async function renew(userId, name, language) {
+    await prune(userId);
+    const wanted = String(language || '').toLowerCase();
+    const query = wanted ? { user_id: userId, name, language: wanted } : { user_id: userId, name };
+    const { matchedCount } = await userLibs().updateMany(
+      query,
+      { $set: { expires_at: expiry(), last_used_at: nowStamp() } },
+    );
+    if (matchedCount === 0) throw new LibError(`${name} is not installed (or its 2 h ran out)`, 404);
+    const { items } = await list(userId, language);
+    return items.find((i) => i.name === name) || { name, expires_at: null };
   }
 
   /// The rows a Run may paste in, already grouped by language.
-  function active(userId, language) {
-    return rows(userId, language).map((row) => ({
-      name: row.name,
-      language: row.language,
-      files: JSON.parse(row.files || '[]'),
+  async function active(userId, language) {
+    const found = await activeRows(userId, language);
+    return found.map((lib) => ({
+      name: lib.name,
+      language: lib.language,
+      files: asFiles(lib.files),
     }));
   }
 
   /// Using a library on a Run pushes its deadline out; that is the whole lease.
-  function touch(userId, language, names) {
+  async function touch(userId, language, names) {
     if (!names || names.length === 0) return 0;
-    const marks = names.map(() => '?').join(', ');
-    return db.prepare(`
-      UPDATE user_libs SET last_used_at = datetime('now'), expires_at = datetime('now', ?)
-      WHERE user_id = ? AND language = ? AND name IN (${marks})`)
-      .run(`+${lease}`, userId, language, ...names).changes;
+    const { matchedCount } = await userLibs().updateMany(
+      { user_id: userId, language, name: { $in: names } },
+      { $set: { last_used_at: nowStamp(), expires_at: expiry() } },
+    );
+    return matchedCount;
   }
 
   return { install, list, remove, renew, active, touch, prune };
@@ -598,4 +614,4 @@ function minutesLeft(expiresAt) {
   return Math.max(0, Math.round((then - Date.now()) / 60000));
 }
 
-export const libStore = createLibStore({ db });
+export const libStore = createLibStore();

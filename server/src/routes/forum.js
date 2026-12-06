@@ -1,72 +1,171 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { col, nextId, nowStamp, row, rows } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 
-const scoreOf = (id) =>
-  db.prepare('SELECT COALESCE(SUM(value),0) s FROM votes WHERE thread_id = ?').get(id).s;
+const threads = () => col('threads');
+const replies = () => col('replies');
+const votes = () => col('votes');
 
-router.get('/threads', (req, res) => {
-  const { tag, q } = req.query;
-  let sql = `SELECT t.id, t.title, t.tags, t.created_at, u.username author,
-             (SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id) reply_count
-             FROM threads t JOIN users u ON u.id = t.author_id`;
-  const cond = []; const params = [];
-  if (tag) { cond.push('t.tags LIKE ?'); params.push(`%${tag}%`); }
-  if (q) { cond.push('t.title LIKE ?'); params.push(`%${q}%`); }
-  if (cond.length) sql += ' WHERE ' + cond.join(' AND ');
-  const items = db.prepare(sql + ' ORDER BY t.id DESC').all(...params)
-    .map((t) => ({ ...t, score: scoreOf(t.id) }));
-  res.json({ items });
+/// SQLite compared a text parameter against an INTEGER PRIMARY KEY by coercion,
+/// so `/threads/abc` simply matched nothing. Mongo compares types strictly, so
+/// the path parameter is normalised here: an unusable id answers the same 404
+/// the old route did instead of reaching the driver as NaN.
+const idOf = (raw) => (Number.isInteger(Number(raw)) ? Number(raw) : null);
+
+/// The old `SELECT COALESCE(SUM(value), 0) FROM votes WHERE thread_id = ?`.
+/// Only used by the single-thread routes: the list computes it in bulk.
+const scoreOf = async (threadId) => {
+  const [summed] = await votes().aggregate([
+    { $match: { thread_id: threadId } },
+    { $group: { _id: null, s: { $sum: '$value' } } },
+  ]).toArray();
+  return summed ? summed.s : 0;
+};
+
+/// `LIKE '%x%'` in SQLite is an ASCII case-insensitive substring test, hence the
+/// `i`. Metacharacters are escaped so a user's `(` is data and not a pattern.
+const like = (text) => ({
+  $regex: String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+  $options: 'i',
 });
 
-router.post('/threads', requireAuth, (req, res) => {
+/// Both numbers the app shows per row are computed, never stored. One pipeline
+/// rather than a COUNT and a SUM per thread: eight threads used to be seventeen
+/// round trips to Frankfurt, and a forty-thread forum would be eighty-one.
+/// `$size` replaces the COUNT subquery and `$sum` the SUM, which yields 0 for a
+/// thread with no votes exactly like COALESCE did.
+router.get('/threads', async (req, res) => {
+  const { tag, q } = req.query;
+  const match = {};
+  if (tag) match.tags = like(tag);
+  if (q) match.title = like(q);
+
+  const list = await threads().aggregate([
+    { $match: match },
+    { $sort: { _id: -1 } },
+    { $lookup: { from: 'users', localField: 'author_id', foreignField: '_id', as: 'author' } },
+    // An inner JOIN dropped a thread whose author was gone; unwinding without
+    // `preserveNullAndEmptyArrays` keeps that behaviour.
+    { $unwind: '$author' },
+    { $lookup: { from: 'replies', localField: '_id', foreignField: 'thread_id', as: 'reply_rows' } },
+    { $lookup: { from: 'votes', localField: '_id', foreignField: 'thread_id', as: 'vote_rows' } },
+    { $addFields: {
+        reply_count: { $size: '$reply_rows' },
+        score: { $sum: '$vote_rows.value' },
+      } },
+    { $project: {
+        title: 1, tags: 1, created_at: 1,
+        author: '$author.username', reply_count: 1, score: 1,
+      } },
+  ]).toArray();
+
+  res.json({ items: rows(list) });
+});
+
+router.post('/threads', requireAuth, async (req, res) => {
   const { title, body, tags } = req.body || {};
   if (!title || !body) return res.status(400).json({ error: 'title and body required' });
-  const info = db.prepare('INSERT INTO threads (author_id, title, body, tags) VALUES (?, ?, ?, ?)')
-    .run(req.user.sub, title, body, tags || '');
-  res.status(201).json({ id: info.lastInsertRowid });
+  const id = await nextId('threads');
+  await threads().insertOne({
+    _id: id,
+    author_id: req.user.sub,
+    title,
+    body,
+    tags: tags || '',
+    // the column used to get this from a SQLite DEFAULT
+    created_at: nowStamp(),
+  });
+  res.status(201).json({ id });
 });
 
-router.get('/threads/:id', (req, res) => {
-  const t = db.prepare(`SELECT t.*, u.username author FROM threads t JOIN users u ON u.id = t.author_id WHERE t.id = ?`)
-    .get(req.params.id);
-  if (!t) return res.status(404).json({ error: 'thread not found' });
-  const replies = db.prepare(`SELECT r.id, r.body, r.created_at, u.username author
-                              FROM replies r JOIN users u ON u.id = r.author_id
-                              WHERE r.thread_id = ? ORDER BY r.id`).all(t.id);
-  res.json({ thread: { ...t, score: scoreOf(t.id) }, replies });
+router.get('/threads/:id', async (req, res) => {
+  const id = idOf(req.params.id);
+
+  const [thread] = id === null ? [] : await threads().aggregate([
+    { $match: { _id: id } },
+    { $lookup: { from: 'users', localField: 'author_id', foreignField: '_id', as: 'author' } },
+    { $unwind: '$author' },
+    { $project: {
+        author_id: 1, title: 1, body: 1, tags: 1, created_at: 1,
+        author: '$author.username',
+      } },
+  ]).toArray();
+  if (!thread) return res.status(404).json({ error: 'thread not found' });
+
+  // Two queries for the whole rest of the screen, in parallel: the replies with
+  // their author names joined in, and one grouped sum for the score.
+  const [list, score] = await Promise.all([
+    replies().aggregate([
+      { $match: { thread_id: id } },
+      { $sort: { _id: 1 } },
+      { $lookup: { from: 'users', localField: 'author_id', foreignField: '_id', as: 'author' } },
+      { $unwind: '$author' },
+      { $project: { body: 1, created_at: 1, author: '$author.username' } },
+    ]).toArray(),
+    scoreOf(id),
+  ]);
+
+  res.json({ thread: { ...row(thread), score }, replies: rows(list) });
 });
 
-router.post('/threads/:id/replies', requireAuth, (req, res) => {
-  const t = db.prepare('SELECT id FROM threads WHERE id = ?').get(req.params.id);
+router.post('/threads/:id/replies', requireAuth, async (req, res) => {
+  const id = idOf(req.params.id);
+  const t = id === null ? null : await threads().findOne({ _id: id }, { projection: { _id: 1 } });
   if (!t) return res.status(404).json({ error: 'thread not found' });
   const { body } = req.body || {};
   if (!body) return res.status(400).json({ error: 'body required' });
-  const info = db.prepare('INSERT INTO replies (thread_id, author_id, body) VALUES (?, ?, ?)')
-    .run(t.id, req.user.sub, body);
-  res.status(201).json({ id: info.lastInsertRowid });
+  const replyId = await nextId('replies');
+  await replies().insertOne({
+    _id: replyId,
+    thread_id: t._id,
+    author_id: req.user.sub,
+    body,
+    created_at: nowStamp(),
+  });
+  res.status(201).json({ id: replyId });
 });
 
-router.post('/threads/:id/vote', requireAuth, (req, res) => {
+router.post('/threads/:id/vote', requireAuth, async (req, res) => {
   const value = Number(req.body?.value);
   if (value !== 1 && value !== -1) return res.status(400).json({ error: 'value must be 1 or -1' });
-  const t = db.prepare('SELECT id FROM threads WHERE id = ?').get(req.params.id);
+  const id = idOf(req.params.id);
+  const t = id === null ? null : await threads().findOne({ _id: id }, { projection: { _id: 1 } });
   if (!t) return res.status(404).json({ error: 'thread not found' });
-  db.prepare(`INSERT INTO votes (user_id, thread_id, value) VALUES (?, ?, ?)
-              ON CONFLICT(user_id, thread_id) DO UPDATE SET value = excluded.value`)
-    .run(req.user.sub, t.id, value);
-  res.json({ score: scoreOf(t.id) });
+
+  // The unique index on (user_id, thread_id) is the ON CONFLICT target, so the
+  // upsert replaces `DO UPDATE SET value = excluded.value`. `_id` only matters
+  // on insert. The retry covers the one case the single old statement
+  // serialised for free: the same account double-clicking, where both upserts
+  // find no row and the loser hits the unique index.
+  const key = { user_id: req.user.sub, thread_id: t._id };
+  try {
+    await votes().updateOne(key, { $set: { value }, $setOnInsert: { _id: await nextId('votes') } },
+      { upsert: true });
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+    await votes().updateOne(key, { $set: { value } });
+  }
+  res.json({ score: await scoreOf(t._id) });
 });
 
-router.delete('/threads/:id', requireAuth, (req, res) => {
-  const t = db.prepare('SELECT author_id FROM threads WHERE id = ?').get(req.params.id);
+router.delete('/threads/:id', requireAuth, async (req, res) => {
+  const id = idOf(req.params.id);
+  const t = id === null ? null
+    : await threads().findOne({ _id: id }, { projection: { author_id: 1 } });
   if (!t) return res.status(404).json({ error: 'thread not found' });
   if (t.author_id !== req.user.sub && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'only author or admin can delete' });
   }
-  db.prepare('DELETE FROM threads WHERE id = ?').run(t.id);
+  // ON DELETE CASCADE, spelled out in the handler: the thread plus the two
+  // collections that point at it, with no transaction to fall back on. The
+  // thread goes first so a failed delete cannot leave a listable orphan.
+  await threads().deleteOne({ _id: t._id });
+  await Promise.all([
+    replies().deleteMany({ thread_id: t._id }),
+    votes().deleteMany({ thread_id: t._id }),
+  ]);
   res.status(204).end();
 });
 

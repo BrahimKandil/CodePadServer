@@ -1,8 +1,28 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { col, nextId, nowStamp, row, rows } from '../db.js';
 import { requireAuth, requireRole, optionalAuth } from '../middleware/auth.js';
 
 const router = Router();
+
+// A quiz only is ever read together with its page, so pages and questions are
+// one `docs` collection with the quiz list embedded. The separate `quizzes`
+// table the old code wrote to is gone: no route here reads or fills it.
+const docs = () => col('docs');
+const attempts = () => col('quiz_attempts');
+
+/// `answer_index` lives in the document and is stripped on the way out, which
+/// is exactly what the old `SELECT id, question, options` did. Embedded quizzes
+/// have no row id of their own, so `id` is positional: the client addresses a
+/// question by its index in the list, never by that number.
+const publicQuizzes = (list) => (list || []).map((q, i) => ({
+  id: i + 1,
+  question: q.question,
+  options: q.options,
+}));
+
+/// SQLite's LIKE was a case-insensitive substring match, so the term is escaped
+/// and run with 'i' instead of pasted raw into a regex.
+const likeRx = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
 // Original starter content (not copied from any reference site).
 const SEED = [
@@ -238,92 +258,122 @@ const SEED = [
   },
 ];
 
-/// Idempotent per slug instead of per table: a database created before a page
-/// existed would otherwise never receive it.
-function seed() {
-  const findDoc = db.prepare('SELECT id FROM docs WHERE slug = ?');
-  const insertDoc = db.prepare('INSERT INTO docs (slug, language, title, body) VALUES (?, ?, ?, ?)');
-  const countQuiz = db.prepare('SELECT COUNT(*) c FROM quizzes WHERE doc_id = ?');
-  const insertQuiz = db.prepare('INSERT INTO quizzes (doc_id, question, options, answer_index) VALUES (?, ?, ?, ?)');
-  db.transaction(() => {
-    for (const d of SEED) {
-      let id = findDoc.get(d.slug)?.id;
-      if (id === undefined) id = insertDoc.run(d.slug, d.language, d.title, d.body).lastInsertRowid;
-      if (countQuiz.get(id).c === 0) {
-        for (const q of d.quiz) insertQuiz.run(id, q.q, JSON.stringify(q.options), q.a);
-      }
-    }
-  })();
+/// Seeds the built-in pages when the collection is empty. The old version ran
+/// at import time and was idempotent per slug; the driver is async, so index.js
+/// awaits this at boot and the check is one count rather than a lookup per page.
+/// Page and questions go in as a single document, so there is nothing to
+/// half-write and therefore no need for the old db.transaction.
+export async function ensureSeed() {
+  if (await docs().countDocuments({}) > 0) return;
+  const pages = await Promise.all(SEED.map(async (d) => ({
+    _id: await nextId('docs'),
+    slug: d.slug,
+    language: d.language,
+    title: d.title,
+    body: d.body,
+    // options is a real array now, where SQLite stored JSON.stringify text.
+    quizzes: d.quiz.map((q) => ({ question: q.q, options: q.options, answer_index: q.a })),
+  })));
+  await docs().insertMany(pages);
 }
-seed();
 
 /// Per-document quiz summary for one learner. Best is the highest percentage
 /// ever reached, not the last try, so a lucky second pass cannot hide a poor
-/// understanding the teacher needs to see.
-function progressMap(userId) {
-  const rows = db.prepare(`
-    SELECT doc_id,
-           COUNT(*) AS attempts,
-           CAST(ROUND(MAX(score * 100.0 / total)) AS INTEGER) AS best,
-           SUM(score) AS correct,
-           SUM(total) AS asked
-    FROM quiz_attempts WHERE user_id = ? GROUP BY doc_id`).all(userId);
-  return new Map(rows.map((r) => [r.doc_id, {
-    attempts: r.attempts,
-    best: r.best,
-    correct: r.correct,
-    asked: r.asked,
+/// understanding the teacher needs to see. One $group over the doc ids on the
+/// page rather than a count per doc: sixteen pages would be sixteen round trips
+/// to Frankfurt for one list.
+async function progressMap(userId, docIds) {
+  if (!userId || !docIds.length) return new Map();
+  const grouped = await attempts().aggregate([
+    { $match: { user_id: userId, doc_id: { $in: docIds } } },
+    { $group: {
+      _id: '$doc_id',
+      attempts: { $sum: 1 },
+      best: {
+        $max: {
+          $cond: {
+            if: { $ne: ['$total', 0] },
+            then: { $multiply: [{ $divide: ['$score', '$total'] }, 100] },
+            else: null,
+          },
+        },
+      },
+      correct: { $sum: '$score' },
+      asked: { $sum: '$total' },
+    } },
+  ]).toArray();
+  // CAST(ROUND(x) AS INTEGER) and Math.round agree on every positive score,
+  // and $divide cannot be run on total 0, which is what the $cond guards.
+  return new Map(grouped.map((g) => [g._id, {
+    attempts: g.attempts,
+    best: g.best == null ? null : Math.round(g.best),
+    correct: g.correct,
+    asked: g.asked,
   }]));
 }
 
-router.get('/', optionalAuth, (req, res) => {
+router.get('/', optionalAuth, async (req, res) => {
   const { language, q } = req.query;
-  let sql = 'SELECT id, slug, language, title FROM docs';
-  const cond = []; const params = [];
-  if (language) { cond.push('language = ?'); params.push(language); }
-  if (q) { cond.push('(title LIKE ? OR body LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
-  if (cond.length) sql += ' WHERE ' + cond.join(' AND ');
-  const rows = db.prepare(sql + ' ORDER BY title').all(...params);
-  const progress = req.user ? progressMap(req.user.sub) : new Map();
+  const filter = {};
+  if (language) filter.language = language;
+  if (q) filter.$or = [{ title: likeRx(q) }, { body: likeRx(q) }];
+  const list = rows(await docs().find(filter, { projection: { slug: 1, language: 1, title: 1 } })
+    .sort({ title: 1 }).toArray());
+  const progress = req.user ? await progressMap(req.user.sub, list.map((r) => r.id)) : new Map();
   res.json({
-    items: rows.map((r) => ({
+    items: list.map((r) => ({
       slug: r.slug, language: r.language, title: r.title,
       progress: progress.get(r.id) ?? null,
     })),
   });
 });
 
-router.get('/:slug', optionalAuth, (req, res) => {
-  const doc = db.prepare('SELECT * FROM docs WHERE slug = ?').get(req.params.slug);
+router.get('/:slug', optionalAuth, async (req, res) => {
+  const doc = row(await docs().findOne({ slug: req.params.slug }));
   if (!doc) return res.status(404).json({ error: 'doc not found' });
-  const quizzes = db.prepare('SELECT id, question, options FROM quizzes WHERE doc_id = ?').all(doc.id)
-    .map((q) => ({ ...q, options: JSON.parse(q.options) }));
-  const progress = req.user ? progressMap(req.user.sub).get(doc.id) ?? null : null;
-  res.json({ slug: doc.slug, language: doc.language, title: doc.title, body: doc.body, quizzes, progress });
+  let progress = null;
+  if (req.user) progress = (await progressMap(req.user.sub, [doc.id])).get(doc.id) ?? null;
+  res.json({
+    slug: doc.slug, language: doc.language, title: doc.title, body: doc.body,
+    quizzes: publicQuizzes(doc.quizzes), progress,
+  });
 });
 
-router.post('/:slug/quiz/submit', requireAuth, (req, res) => {
-  const doc = db.prepare('SELECT id FROM docs WHERE slug = ?').get(req.params.slug);
+router.post('/:slug/quiz/submit', requireAuth, async (req, res) => {
+  const doc = row(await docs().findOne({ slug: req.params.slug }, { projection: { quizzes: 1 } }));
   if (!doc) return res.status(404).json({ error: 'doc not found' });
-  const questions = db.prepare('SELECT id, answer_index FROM quizzes WHERE doc_id = ? ORDER BY id').all(doc.id);
+  // The embedded order is the old ORDER BY id: answers line up by position.
+  const questions = doc.quizzes || [];
   const answers = Array.isArray(req.body?.answers) ? req.body.answers : [];
   let score = 0;
-  questions.forEach((q, i) => { if (answers[i] === q.answer_index) score++; });
+  questions.forEach((question, i) => { if (answers[i] === question.answer_index) score++; });
 
-  db.prepare('INSERT INTO quiz_attempts (user_id, doc_id, score, total) VALUES (?, ?, ?, ?)')
-    .run(req.user.sub, doc.id, score, questions.length);
-  const progress = progressMap(req.user.sub).get(doc.id);
+  await attempts().insertOne({
+    _id: await nextId('quiz_attempts'),
+    user_id: req.user.sub,
+    doc_id: doc.id,
+    score,
+    total: questions.length,
+    created_at: nowStamp(),
+  });
+  const progress = (await progressMap(req.user.sub, [doc.id])).get(doc.id);
 
   res.json({ score, total: questions.length, progress });
 });
 
-router.post('/', requireAuth, requireRole('admin'), (req, res) => {
+router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
   const { slug, language, title, body } = req.body || {};
   if (!slug || !language || !title || !body) return res.status(400).json({ error: 'slug, language, title, body required' });
+  if (await docs().findOne({ slug }, { projection: { _id: 1 } })) {
+    return res.status(409).json({ error: 'slug already exists' });
+  }
   try {
-    db.prepare('INSERT INTO docs (slug, language, title, body) VALUES (?, ?, ?, ?)').run(slug, language, title, body);
+    await docs().insertOne({
+      _id: await nextId('docs'), slug, language, title, body, quizzes: [],
+    });
     res.status(201).json({ slug });
   } catch {
+    // The unique slug index still wins a race with the check above.
     res.status(409).json({ error: 'slug already exists' });
   }
 });

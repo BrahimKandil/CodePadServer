@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "CodePad backend: Express + SQLite (auth, execution proxy, docs, forum)",
+  "description": "CodePad backend: Express + MongoDB Atlas (auth, execution proxy, docs, forum, libraries)",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
@@ -11,6 +11,7 @@
     "seed:demo": "node src/seed/demo.js",
     "db:inspect": "node src/tools/inspectDb.js",
     "db:export": "node src/tools/exportJson.js",
+    "db:import": "node src/tools/importMongo.js",
     "test": "node --test test/"
   },
   "engines": {

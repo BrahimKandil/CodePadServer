@@ -1,8 +1,10 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { col, nextId, nowStamp, row } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
+
+const projects = () => col('projects');
 
 const LANGUAGES = new Set(['python', 'javascript', 'html', 'css', 'java', 'cpp', 'c']);
 const MAX_FILES = 200;
@@ -61,84 +63,98 @@ function readProject(body) {
   return { name, files, folders };
 }
 
-const owned = (req) =>
-  db.prepare('SELECT * FROM projects WHERE id = ? AND owner_id = ?')
-    .get(req.params.id, req.user.sub);
+/// The caller's own project, with `_id` renamed back to `id` so the response
+/// shape the Flutter client hard-casts against is unchanged.
+const owned = async (req) =>
+  row(await projects().findOne({ _id: Number(req.params.id), owner_id: req.user.sub }));
 
-/// Replaces the whole file set in one transaction: the client pushes the tree
-/// it is showing, so the stored tree must never sit halfway between two pushes.
-function writeFiles(projectId, { files, folders }) {
-  const run = db.transaction(() => {
-    db.prepare('DELETE FROM project_files WHERE project_id = ?').run(projectId);
-    const insert = db.prepare(
-      'INSERT INTO project_files (project_id, path, language, content, stdin) VALUES (?, ?, ?, ?, ?)');
-    for (const f of files) insert.run(projectId, f.path, f.language, f.content, f.stdin);
-    db.prepare(
-      "UPDATE projects SET folders = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(JSON.stringify(folders), projectId);
-  });
-  run();
-}
+/// The embedded file set: each entry carries the columns the old `project_files`
+/// row did, plus the stamp that replaces its `updated_at` column.
+const embedFiles = (files, stamp) =>
+  files.map((f) => ({
+    path: f.path, language: f.language, content: f.content, stdin: f.stdin, updated_at: stamp,
+  }));
 
-router.get('/', requireAuth, (req, res) => {
-  const rows = db.prepare(`
-    SELECT p.id, p.name, p.updated_at,
-           (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id) AS files
-    FROM projects p WHERE p.owner_id = ? ORDER BY p.updated_at DESC`).all(req.user.sub);
-  res.json({ items: rows });
+router.get('/', requireAuth, async (req, res) => {
+  // One aggregation for the list: `files` is reported as a $size count so a
+  // project's whole tree never leaves the cluster for a screen of rows.
+  const items = await projects().aggregate([
+    { $match: { owner_id: req.user.sub } },
+    { $sort: { updated_at: -1 } },
+    { $project: {
+      _id: 0, id: '$_id', name: 1, updated_at: 1,
+      files: { $size: { $ifNull: ['$files', []] } },
+    } },
+  ]).toArray();
+  res.json({ items });
 });
 
-router.get('/:id', requireAuth, (req, res) => {
-  const project = owned(req);
+router.get('/:id', requireAuth, async (req, res) => {
+  const project = await owned(req);
   if (!project) return res.status(404).json({ error: 'project not found' });
-  const files = db.prepare(
-    'SELECT path, language, content, stdin FROM project_files WHERE project_id = ? ORDER BY path')
-    .all(project.id);
-  let folders = [];
-  try { folders = JSON.parse(project.folders) ?? []; } catch { folders = []; }
+  const files = (project.files || [])
+    .slice()
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map((f) => ({ path: f.path, language: f.language, content: f.content, stdin: f.stdin }));
   res.json({
     id: project.id,
     name: project.name,
     updated_at: project.updated_at,
-    folders,
+    folders: Array.isArray(project.folders) ? project.folders : [],
     files,
   });
 });
 
-router.post('/', requireAuth, (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   const parsed = readProject(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
-  const clash = db.prepare('SELECT id FROM projects WHERE owner_id = ? AND name = ?')
-    .get(req.user.sub, parsed.name);
+  const clash = await projects().findOne(
+    { owner_id: req.user.sub, name: parsed.name }, { projection: { _id: 1 } });
   if (clash) return res.status(409).json({ error: 'you already have a project with that name' });
 
-  const info = db.prepare('INSERT INTO projects (owner_id, name, folders) VALUES (?, ?, ?)')
-    .run(req.user.sub, parsed.name, JSON.stringify(parsed.folders));
-  writeFiles(info.lastInsertRowid, parsed);
-  res.status(201).json({ id: info.lastInsertRowid, name: parsed.name, files: parsed.files.length });
+  const id = await nextId('projects');
+  const stamp = nowStamp();
+  await projects().insertOne({
+    _id: id,
+    owner_id: req.user.sub,
+    name: parsed.name,
+    folders: parsed.folders,
+    files: embedFiles(parsed.files, stamp),
+    created_at: stamp,
+    updated_at: stamp,
+  });
+  res.status(201).json({ id, name: parsed.name, files: parsed.files.length });
 });
 
 /// One endpoint for both rename and replace: the body carries the whole tree,
 /// so a client can PUT the project it holds under the id it remembers.
-router.put('/:id', requireAuth, (req, res) => {
-  const project = owned(req);
+router.put('/:id', requireAuth, async (req, res) => {
+  const project = await owned(req);
   if (!project) return res.status(404).json({ error: 'project not found' });
   const parsed = readProject(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
-  const clash = db.prepare('SELECT id FROM projects WHERE owner_id = ? AND name = ? AND id != ?')
-    .get(req.user.sub, parsed.name, project.id);
+  const clash = await projects().findOne(
+    { owner_id: req.user.sub, name: parsed.name, _id: { $ne: project.id } }, { projection: { _id: 1 } });
   if (clash) return res.status(409).json({ error: 'another project already uses that name' });
 
-  db.prepare("UPDATE projects SET name = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(parsed.name, project.id);
-  writeFiles(project.id, parsed);
+  // The whole tree moves in a single updateOne. A project is saved or not saved
+  // as a unit, which is exactly what the old DELETE + INSERT + UPDATE
+  // `db.transaction` guaranteed, and the files no longer need their own table.
+  const stamp = nowStamp();
+  await projects().updateOne({ _id: project.id }, { $set: {
+    name: parsed.name,
+    folders: parsed.folders,
+    files: embedFiles(parsed.files, stamp),
+    updated_at: stamp,
+  } });
   res.json({ id: project.id, name: parsed.name, files: parsed.files.length });
 });
 
-router.delete('/:id', requireAuth, (req, res) => {
-  const project = owned(req);
+router.delete('/:id', requireAuth, async (req, res) => {
+  const project = await owned(req);
   if (!project) return res.status(404).json({ error: 'project not found' });
-  db.prepare('DELETE FROM projects WHERE id = ?').run(project.id);
+  // The files live inside this document now, so deleting the project deletes them.
+  await projects().deleteOne({ _id: project.id });
   res.json({ deleted: project.id });
 });
 

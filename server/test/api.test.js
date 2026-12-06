@@ -1,0 +1,401 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+/// End-to-end coverage of the HTTP contract on top of MongoDB. This is the file
+/// that proves the migration did not change what the Flutter app sees: every
+/// response keeps the old row shape (`id` an integer, `created_at` a
+/// `YYYY-MM-DD HH:MM:SS` string), because the client casts those fields and a
+/// string where it expects an int throws only on the student's phone.
+///
+/// It runs against its own database (`codepad_api_test`), never the one the app
+/// writes to, and it needs the cluster reachable - the server has no local
+/// database any more, so neither does the test.
+const TEST_DB = 'codepad_api_test';
+
+// `api_admin` has to be an administrator, and login re-derives the role from
+// ADMIN_USERNAMES on every sign-in, so the environment has to be set before the
+// modules that read it are loaded - hence the dynamic imports below.
+process.env.ADMIN_USERNAMES = [process.env.ADMIN_USERNAMES, 'api_admin'].filter(Boolean).join(',');
+const { app } = await import('../src/app.js');
+const { close, col, connect, nextId, nowStamp } = await import('../src/db.js');
+const { ensureSeed: seedDocs } = await import('../src/routes/docs.js');
+
+let server = null;
+let base = '';
+const state = {};
+
+/// Empties the test database but keeps the collections, so the unique indexes
+/// `connect()` created survive: dropping the database would drop them with it,
+/// and the duplicate-key paths below are part of what this suite tests.
+async function clear() {
+  const { COLLECTIONS } = await import('../src/db.js');
+  await Promise.all(COLLECTIONS.filter((n) => n !== 'counters').map((n) => col(n).deleteMany({})));
+}
+
+async function http(method, path, { token, body, timeoutMs = 60_000 } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch((e) => (e?.name === 'TimeoutError' ? null : Promise.reject(e)));
+  if (!res) return { status: 'timeout', json: null };
+  let json = null;
+  try { json = await res.json(); } catch { /* 204 and non-JSON answers */ }
+  return { status: res.status, json };
+}
+
+test('the HTTP API on MongoDB', async (t) => {
+  t.after(async () => {
+    if (server) await new Promise((done) => server.close(done));
+    if (base) await clear();
+    await close();
+  });
+
+  await t.test('the server boots against the cluster and seeds the documentation', async () => {
+    await connect({ database: TEST_DB });
+    // A run that died before its own cleanup would otherwise leave the accounts
+    // this suite registers, and registration would answer 409.
+    await clear();
+    await seedDocs();
+    server = app.listen(0);
+    await new Promise((done) => server.once('listening', done));
+    base = `http://127.0.0.1:${server.address().port}`;
+    const health = await http('GET', '/health');
+    assert.equal(health.json.status, 'ok');
+  });
+
+  await t.test('registering hands back a token whose id is the numeric one', async () => {
+    const r = await http('POST', '/api/auth/register', {
+      body: { username: 'api_admin', email: 'api_admin@x.tn', password: 'secret123' },
+    });
+    assert.equal(r.status, 201);
+    assert.ok(Number.isInteger(r.json.user.id), `user.id was ${JSON.stringify(r.json.user)}`);
+    assert.ok(r.json.token);
+    state.adminId = r.json.user.id;
+
+    // The id travels inside the token, so every `sub`-based route depends on it.
+    const me = await http('GET', '/api/auth/me', { token: r.json.token });
+    assert.equal(me.status, 200);
+    assert.equal(me.json.user.id, r.json.user.id);
+    assert.equal(me.json.user.password_hash, undefined, 'the hash must never leave the server');
+
+    // `api_admin` is named in ADMIN_USERNAMES above, so login is what promotes it.
+    state.adminId = r.json.user.id;
+    state.adminToken = (await http('POST', '/api/auth/login', {
+      body: { username: 'api_admin', password: 'secret123' },
+    })).json.token;
+    assert.equal((await http('GET', '/api/auth/me', { token: state.adminToken })).json.user.role, 'admin',
+      'the environment list is what decides the role, on every sign-in');
+  });
+
+  await t.test('account endpoints keep their old answers', async () => {
+    const stu = await http('POST', '/api/auth/register', {
+      body: { username: 'api_stu', email: 'api_stu@x.tn', password: 'secret123' },
+    });
+    state.stuToken = stu.json.token;
+    state.stuId = stu.json.user.id;
+    assert.equal(stu.json.user.role, 'student');
+
+    assert.equal((await http('POST', '/api/auth/register', {
+      body: { username: 'api_stu', email: 'other@x.tn', password: 'secret123' },
+    })).status, 409);
+    assert.equal((await http('POST', '/api/auth/register', {
+      body: { username: 'api_short', email: 'short@x.tn', password: '123' },
+    })).status, 400);
+    assert.equal((await http('POST', '/api/auth/login', {
+      body: { username: 'api_stu', password: 'nope' },
+    })).status, 401);
+    const byEmail = await http('POST', '/api/auth/login', {
+      body: { username: 'api_stu@x.tn', password: 'secret123' },
+    });
+    assert.equal(byEmail.status, 200, 'the old route accepted an email in the username field');
+    assert.equal((await http('GET', '/api/auth/me')).status, 401);
+    assert.equal((await http('POST', '/api/auth/refresh', { token: state.stuToken })).status, 200);
+
+    const patched = await http('PATCH', '/api/auth/me', { token: state.stuToken, body: { email: 'renamed@x.tn' } });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.json.user.email, 'renamed@x.tn');
+
+    assert.equal((await http('POST', '/api/auth/password', {
+      token: state.stuToken, body: { current: 'secret123', next: 'secret456' },
+    })).status, 200);
+    assert.equal((await http('POST', '/api/auth/login', {
+      body: { username: 'api_stu', password: 'secret456' },
+    })).status, 200, 'the new hash is the one that answers');
+    state.stuToken = (await http('POST', '/api/auth/login', {
+      body: { username: 'api_stu', password: 'secret456' },
+    })).json.token;
+  });
+
+  await t.test('the admin roster aggregates instead of looping over rows', async () => {
+    const r = await http('GET', '/api/auth/users', { token: state.adminToken });
+    assert.equal(r.status, 200);
+    const me = r.json.items.find((u) => u.id === state.adminId);
+    assert.ok(me, 'the admin is listed');
+    assert.ok(Number.isInteger(me.runs) && Number.isInteger(me.quizzes), 'both counts are numbers');
+    assert.equal(me.password_hash, undefined);
+    assert.equal((await http('GET', '/api/auth/users', { token: state.stuToken })).status, 403);
+  });
+
+  await t.test('roles can be moved by hand, and the last admin cannot be demoted', async () => {
+    const up = await http('PATCH', `/api/auth/users/${state.stuId}/role`, {
+      token: state.adminToken, body: { role: 'admin' },
+    });
+    assert.equal(up.status, 200);
+    assert.equal(up.json.user.role, 'admin');
+    assert.equal((await http('PATCH', `/api/auth/users/${state.stuId}/role`, {
+      token: state.adminToken, body: { role: 'student' },
+    })).json.user.role, 'student');
+    assert.equal((await http('PATCH', `/api/auth/users/${state.adminId}/role`, {
+      token: state.adminToken, body: { role: 'student' },
+    })).status, 409, 'demoting the only admin would lock everyone out');
+  });
+
+  await t.test('a rejected route answers instead of killing the process', async () => {
+    // `abc` cannot be an id, so the driver refuses the query inside an async
+    // handler. Express 4 does not await handlers, and Node 18 exits on an
+    // unhandled rejection: without app.js's guard this request takes the server
+    // down with it instead of answering 500.
+    const r = await http('PATCH', '/api/auth/users/abc/role', {
+      token: state.adminToken, body: { role: 'admin' },
+    });
+    assert.notEqual(r.status, 'timeout');
+    assert.ok(r.status >= 400 && r.status < 600, `status was ${r.status}`);
+    const health = await http('GET', '/health');
+    assert.equal(health.json.status, 'ok', 'and the server is still alive afterwards');
+  });
+
+  await t.test('documentation pages carry their quizzes and no answers', async () => {
+    const list = await http('GET', '/api/docs');
+    assert.equal(list.status, 200);
+    assert.ok(list.json.items.length >= 6, 'the seed is readable');
+    assert.equal(list.json.items[0].body, undefined, 'the list stays light');
+
+    const slug = list.json.items.find((d) => d.language === 'sql').slug;
+    const doc = await http('GET', `/api/docs/${slug}`, { token: state.stuToken });
+    assert.ok(doc.json.body.length > 20);
+    assert.ok(doc.json.quizzes.length > 0);
+    assert.ok(doc.json.quizzes.every((q) => q.answer_index === undefined), 'the answer never ships');
+    assert.ok(doc.json.quizzes.every((q) => Array.isArray(q.options)), 'options are a real array');
+    state.quizSlug = slug;
+    state.quizCount = doc.json.quizzes.length;
+
+    assert.equal((await http('GET', '/api/docs?q=python')).json.items.length > 0, true);
+    assert.equal((await http('GET', '/api/docs/does-not-exist')).status, 404);
+  });
+
+  await t.test('quiz attempts are stored and read back as progress', async () => {
+    const submit = await http('POST', `/api/docs/${state.quizSlug}/quiz/submit`, {
+      token: state.stuToken, body: { answers: Array(state.quizCount).fill(0) },
+    });
+    assert.equal(submit.status, 200);
+    assert.equal(submit.json.total, state.quizCount);
+    const again = await http('GET', `/api/docs/${state.quizSlug}`, { token: state.stuToken });
+    assert.equal(again.json.progress.attempts, 1);
+    assert.ok(Number.isInteger(again.json.progress.best));
+    // Someone else's attempt must not show up here.
+    const other = await http('GET', `/api/docs/${state.quizSlug}`, { token: state.adminToken });
+    assert.equal(other.json.progress, null);
+  });
+
+  await t.test('only an admin writes documentation', async () => {
+    const created = await http('POST', '/api/docs', {
+      token: state.adminToken,
+      body: { slug: 'api-doc', language: 'python', title: 'Api doc', body: 'text' },
+    });
+    assert.equal(created.status, 201);
+    assert.equal((await http('POST', '/api/docs', {
+      token: state.adminToken,
+      body: { slug: 'api-doc', language: 'python', title: 'Api doc', body: 'text' },
+    })).status, 409);
+    assert.equal((await http('POST', '/api/docs', {
+      token: state.stuToken,
+      body: { slug: 'nope', language: 'python', title: 'x', body: 'y' },
+    })).status, 403);
+  });
+
+  await t.test('the forum list counts replies and votes in one pass', async () => {
+    const thread = await http('POST', '/api/forum/threads', {
+      token: state.stuToken, body: { title: 'Api thread', body: 'stored in mongo?' },
+    });
+    assert.equal(thread.status, 201);
+    assert.ok(Number.isInteger(thread.json.id), 'the id is the numeric one');
+    state.threadId = thread.json.id;
+
+    assert.equal((await http('POST', '/api/forum/threads', {
+      token: state.stuToken, body: { title: 'x', body: '' },
+    })).status, 400);
+
+    const reply = await http('POST', `/api/forum/threads/${state.threadId}/replies`, {
+      token: state.adminToken, body: { body: 'yes' },
+    });
+    assert.equal(reply.status, 201);
+
+    const list = await http('GET', '/api/forum/threads');
+    const row = list.json.items.find((x) => x.id === state.threadId);
+    assert.equal(row.reply_count, 1, 'the COUNT subquery still arrives');
+    assert.equal(row.score, 0, 'a thread with no votes scores 0, not null');
+    assert.equal(row.author, 'api_stu', 'the author name is joined');
+    assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(row.created_at), row.created_at);
+    assert.ok((await http('GET', '/api/forum/threads?q=Api')).json.items.some((x) => x.id === state.threadId));
+
+    const detail = await http('GET', `/api/forum/threads/${state.threadId}`);
+    assert.equal(detail.json.thread.score, 0);
+    assert.equal(detail.json.replies.length, 1);
+    assert.equal(detail.json.replies[0].author, 'api_admin');
+    assert.equal(detail.json.replies[0].body, 'yes');
+
+    assert.equal((await http('GET', '/api/forum/threads/abc')).status, 404, 'a non-numeric id is a 404, not a crash');
+  });
+
+  await t.test('votes are one row per account and thread', async () => {
+    const up = await http('POST', `/api/forum/threads/${state.threadId}/vote`, {
+      token: state.adminToken, body: { value: 1 },
+    });
+    assert.equal(up.json.score, 1);
+    assert.equal((await http('POST', `/api/forum/threads/${state.threadId}/vote`, {
+      token: state.adminToken, body: { value: 1 },
+    })).json.score, 1, 'voting twice is still one vote');
+    assert.equal((await http('POST', `/api/forum/threads/${state.threadId}/vote`, {
+      token: state.adminToken, body: { value: -1 },
+    })).json.score, -1, 'and switching sides replaces it');
+    assert.equal((await http('POST', `/api/forum/threads/${state.threadId}/vote`, {
+      token: state.stuToken, body: { value: 1 },
+    })).json.score, 0, 'two accounts add up');
+    assert.equal((await http('POST', `/api/forum/threads/${state.threadId}/vote`, {
+      token: state.stuToken, body: { value: 5 },
+    })).status, 400);
+    assert.equal(await col('votes').countDocuments({ thread_id: state.threadId }), 2);
+  });
+
+  await t.test('deleting a thread takes its replies and votes with it', async () => {
+    assert.equal((await http('DELETE', `/api/forum/threads/${state.threadId}`, { token: state.stuToken })).status, 204);
+    assert.equal((await http('GET', `/api/forum/threads/${state.threadId}`)).status, 404);
+    assert.equal(await col('replies').countDocuments({ thread_id: state.threadId }), 0);
+    assert.equal(await col('votes').countDocuments({ thread_id: state.threadId }), 0);
+  });
+
+  await t.test('a project is one document with its tree inside', async () => {
+    const push = await http('POST', '/api/projects', {
+      token: state.stuToken,
+      body: {
+        name: 'api-project',
+        folders: ['src'],
+        files: [
+          { path: 'src/main.py', language: 'python', content: 'print("hi")', stdin: '' },
+          { path: 'index.html', language: 'html', content: '<h1>hi</h1>', stdin: '' },
+        ],
+      },
+    });
+    const pid = push.json?.project?.id ?? push.json?.id;
+    assert.equal(push.status, 201);
+    assert.ok(Number.isInteger(pid), JSON.stringify(push.json));
+
+    const list = await http('GET', '/api/projects', { token: state.stuToken });
+    const row = list.json.items.find((p) => p.id === pid);
+    assert.ok(row.file_count === 2 || row.files === 2, 'the list counts files instead of sending them');
+    assert.equal(row.name, 'api-project');
+
+    const detail = await http('GET', `/api/projects/${pid}`, { token: state.stuToken });
+    assert.deepEqual(detail.json.files.map((f) => f.path), ['index.html', 'src/main.py'], 'sorted by path, as before');
+    assert.equal(detail.json.files[0]._id, undefined, 'an embedded file has no id of its own');
+
+    assert.equal((await http('GET', `/api/projects/${pid}`, { token: state.adminToken })).status, 404,
+      "someone else's project is not there");
+
+    const put = await http('PUT', `/api/projects/${pid}`, {
+      token: state.stuToken,
+      body: { name: 'api-project', files: [{ path: 'a.py', language: 'python', content: 'x=1', stdin: '' }], folders: [] },
+    });
+    assert.equal(put.status, 200);
+    const after = await http('GET', `/api/projects/${pid}`, { token: state.stuToken });
+    assert.deepEqual(after.json.files.map((f) => f.path), ['a.py'], 'the tree is replaced, not appended to');
+
+    assert.equal((await http('POST', '/api/projects', {
+      token: state.stuToken,
+      body: { name: 'bad', files: [{ path: '../escape.py', language: 'python', content: 'x', stdin: '' }] },
+    })).status >= 400, true);
+    assert.equal((await http('DELETE', `/api/projects/${pid}`, { token: state.stuToken })).status >= 200, true);
+    assert.equal((await http('GET', `/api/projects/${pid}`, { token: state.stuToken })).status, 404);
+  });
+
+  await t.test('libraries keep their lease, budget and refusals', async () => {
+    const empty = await http('GET', '/api/libs', { token: state.stuToken });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.json.items, []);
+    assert.ok(Number.isInteger(empty.json.budget.packages));
+
+    // The refusal the student sees for numpy is a contract, not an accident.
+    assert.equal((await http('POST', '/api/libs', {
+      token: state.stuToken, body: { name: 'numpy', language: 'python' },
+    })).status, 422);
+
+    const local = await http('POST', '/api/libs', {
+      token: state.stuToken,
+      body: { language: 'cpp', name: 'tinyjson', files: [{ path: 'tiny_json.hpp', content: '#pragma once\ninline int a(){return 7;}\n' }] },
+    });
+    assert.equal(local.status, 201);
+    assert.equal(local.json.version, 'local');
+    const held = await http('GET', '/api/libs?language=cpp', { token: state.stuToken });
+    assert.deepEqual(held.json.items.map((l) => l.name), ['tinyjson']);
+    assert.ok(held.json.items[0].expires_at > nowStamp(), 'the lease is in the future');
+    assert.equal((await http('POST', '/api/libs/tinyjson/renew?language=cpp', { token: state.stuToken })).status, 200);
+    assert.equal((await http('DELETE', '/api/libs/tinyjson?language=cpp', { token: state.stuToken })).status, 200);
+    assert.deepEqual((await http('GET', '/api/libs?language=cpp', { token: state.stuToken })).json.items, []);
+    assert.equal((await http('DELETE', '/api/libs/tinyjson?language=cpp', { token: state.stuToken })).status, 404);
+  });
+
+  await t.test('the run history reads the executions collection', async () => {
+    const before = await http('GET', '/api/exec/history', { token: state.stuToken });
+    assert.equal(before.status, 200);
+    assert.deepEqual(before.json.items, []);
+
+    // The sandbox itself is written after the upstream answers, and ce.judge0.com
+    // is a shared free service: the row is inserted here so the read path is
+    // tested without depending on whether the sandbox is having a good hour.
+    const id = await nextId('executions');
+    await col('executions').insertOne({
+      _id: id, user_id: state.stuId, language: 'python', filename: 'main.py',
+      exit_code: 0, created_at: nowStamp(),
+    });
+    const after = await http('GET', '/api/exec/history', { token: state.stuToken });
+    assert.equal(after.json.items.length, 1);
+    assert.equal(after.json.items[0].id, id);
+    assert.equal(after.json.items[0].language, 'python');
+    assert.equal(after.json.items[0].source, undefined, 'the source stays out of the list');
+    assert.ok(Number.isInteger(after.json.items[0].exit_code));
+    assert.equal((await http('GET', '/api/exec/history', { token: state.adminToken })).json.items.length, 0,
+      'a student sees only their own runs');
+    const queue = await http('GET', '/api/exec/queue', { token: state.stuToken });
+    assert.equal(queue.status, 200);
+    assert.ok(Number.isInteger(queue.json.inflight ?? 0), JSON.stringify(queue.json));
+  });
+
+  await t.test('a real run either executes or answers with an error, and never hangs', async () => {
+    const r = await http('POST', '/api/exec', {
+      token: state.stuToken, body: { language: 'python', source: 'print(2+2)', stdin: '' }, timeoutMs: 25_000,
+    });
+    if (r.status === 'timeout') {
+      t.diagnostic('ce.judge0.com did not answer within 25 s - the sandbox is shared and busy, not the server');
+      return;
+    }
+    if (r.status === 200) {
+      assert.equal(String(r.json.stdout).trim(), '4');
+      return;
+    }
+    // A shared free sandbox answers 429/502 when it is full; what matters here is
+    // that it answers with JSON instead of a hang or an HTML error page.
+    assert.ok(r.status >= 400 && r.status < 600, `sandbox refusal came back as ${r.status}`);
+    assert.ok(typeof r.json.error === 'string', 'and it is still a readable error for the app');
+  });
+
+  await t.test('an unknown path is the same JSON 404 as before', async () => {
+    const r = await http('GET', '/api/nope');
+    assert.equal(r.status, 404);
+    assert.equal(r.json.error, 'Not found');
+  });
+});

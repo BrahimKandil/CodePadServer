@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { col, nextId, nowStamp, rows } from '../db.js';
 import { config } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { libStore } from '../services/libStore.js';
@@ -132,8 +132,8 @@ function buildNativeBundle(entrySource, siblings) {
 /// student writes a normal `import x` / `require('x')`; Java and C/C++ libraries
 /// are their own .java/.h sources, so they enter as siblings and the bundlers
 /// above already know what to do with them.
-function applyLibraries(userId, language, entrySource, bundle) {
-  const libs = libStore.active(userId, language);
+async function applyLibraries(userId, language, entrySource, bundle) {
+  const libs = await libStore.active(userId, language);
   if (libs.length === 0) return { source: entrySource, bundle, used: [] };
 
   if (language === 'python') {
@@ -178,8 +178,8 @@ router.post('/', requireAuth, async (req, res) => {
   if (source.length > 100_000) return res.status(400).json({ error: 'source too large' });
 
   const bundle = Array.isArray(files) ? files : [];
-  const withLibs = applyLibraries(req.user.sub, language, source, bundle);
-  if (withLibs.used.length > 0) libStore.touch(req.user.sub, language, withLibs.used);
+  const withLibs = await applyLibraries(req.user.sub, language, source, bundle);
+  if (withLibs.used.length > 0) await libStore.touch(req.user.sub, language, withLibs.used);
 
   let finalSource = withLibs.source;
   const siblings = withLibs.bundle;
@@ -250,9 +250,20 @@ router.post('/', requireAuth, async (req, res) => {
     const stderr = [data.compile_output, data.stderr].filter(Boolean).join('\n');
     const exit_code = data.status?.id === 3 ? 0 : (data.status?.id ?? 1);
 
-    db.prepare(`INSERT INTO executions (user_id, language, filename, source, stdout, stderr, exit_code)
-                VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(req.user.sub, language, filename || lang.file, source, stdout, stderr, exit_code);
+    // `id` (from nextId) and `created_at` are what GET /history returns, so both
+    // are set explicitly here: the numeric id the client casts and the same
+    // `YYYY-MM-DD HH:MM:SS` string the old DEFAULT datetime('now') produced.
+    await col('executions').insertOne({
+      _id: await nextId('executions'),
+      user_id: req.user.sub,
+      language,
+      filename: filename || lang.file,
+      source,
+      stdout,
+      stderr,
+      exit_code,
+      created_at: nowStamp(),
+    });
 
     res.json({ stdout, stderr, exit_code, ...(withLibs.used.length > 0 ? { libs: withLibs.used } : {}) });
   } catch {
@@ -266,10 +277,13 @@ router.get('/queue', requireAuth, (req, res) => {
   res.json(sandboxGate.stats());
 });
 
-router.get('/history', requireAuth, (req, res) => {  const limit = Math.min(Number(req.query.limit) || 20, 100);
-  const items = db.prepare(`SELECT id, language, filename, exit_code, created_at
-                            FROM executions WHERE user_id = ? ORDER BY id DESC LIMIT ?`)
-    .all(req.user.sub, limit);
+router.get('/history', requireAuth, async (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 20, 100);
+  const items = rows(await col('executions')
+    .find({ user_id: req.user.sub }, { projection: { language: 1, filename: 1, exit_code: 1, created_at: 1 } })
+    .sort({ _id: -1 })
+    .limit(limit)
+    .toArray());
   res.json({ items });
 });
 

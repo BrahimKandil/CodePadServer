@@ -1,6 +1,6 @@
 # CodePad — task list (WBS)
 
-Stack: Flutter (web + Android) front · Node+Express+SQLite back · code runs in a Judge0 sandbox.
+Stack: Flutter (web + Android) front · Node+Express+MongoDB (Atlas M0) back · code runs in a Judge0 sandbox.
 Owners: Toi / Mayssem / Rim / Oumaima.
 `[x]` done and verified · `[~]` partially done · `[ ]` todo. Estimates in hours.
 
@@ -106,10 +106,17 @@ Everything below is marked against what actually works today, not against what w
 - [x] R-02 Two icons in the explorer root, gated on the connected account: `sync` asks the direction
       (send the tree to the server / take a project back from it) and refuses politely when signed out;
       `import` now takes several device files at once and never overwrites a local name (8)
-- [ ] R-03 Backend off SQLite onto MongoDB (decided 2026-12-05): every route, service and the 5 server
-      test files move from synchronous `better-sqlite3` to the async driver. Blocked: MongoDB is not
-      installed on this PC and Atlas needs a connection string only you can create. Local install
-      (winget, needs UAC) or Atlas string — one of the two, then ~1 day of work + full retest (24)
+- [x] R-03 Backend off SQLite onto MongoDB (decided 2026-12-05, done 2026-12-06). Atlas M0 holds
+      11 collections; `src/db.js` is the only file that knows the driver exists (`mongodb@5.9.2`, pinned
+      because newer lines declare Node >= 20). Three shape rules — integer ids from a `counters`
+      collection, timestamps kept as `YYYY-MM-DD HH:MM:SS` strings, `quizzes`/`files` embedded and
+      `_id` renamed back to `id` — are why the app needed **no** change: 131 Dart tests still pass.
+      8 route/service/tool files rewritten, `test/libStore.test.js` ported, `test/api.test.js` added
+      (17 cases: auth, admin, docs, forum, projects, libs, exec, 404); `npm test` 6 files green.
+      Two Node-18 traps found on the way and fixed: Express 4 does not await an async handler, so one
+      rejected Mongo query used to end the process (a guard in `src/app.js` forwards it to `next`), and
+      `node:test` never runs a top-level `after`, so a suite that opens the pool hangs (each file now
+      wraps its cases in one parent test using `t.after`). (24)
 - [ ] R-04 Admin who monitors and edits everything — both surfaces agreed: an in-app Admin tab visible
       only when `role == admin`, and a page served by the backend at `/admin`. Server already has the
       role check and `PATCH /api/auth/users/:id/role`; what is missing is read/write of other users'

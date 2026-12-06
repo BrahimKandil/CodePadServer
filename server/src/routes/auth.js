@@ -1,17 +1,18 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { db } from '../db.js';
+import { col, nextId, nowStamp, row, rows } from '../db.js';
 import { config, roleFor } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 
+const users = () => col('users');
 const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, role: u.role });
 const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, config.jwtSecret, { expiresIn: config.jwtExpires });
-const byId = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+const byId = async (id) => row(await users().findOne({ _id: id }));
 
-router.post('/register', (req, res) => {
+router.post('/register', async (req, res) => {
   const { username, email, password } = req.body || {};
   if (!username || !email || !password) {
     return res.status(400).json({ error: 'username, email and password are required' });
@@ -19,50 +20,60 @@ router.post('/register', (req, res) => {
   if (String(password).length < 6) {
     return res.status(400).json({ error: 'password must be at least 6 characters' });
   }
-  const exists = db.prepare('SELECT id FROM users WHERE username = ? OR email = ?').get(username, email);
+  const exists = await users().findOne({ $or: [{ username }, { email }] });
   if (exists) return res.status(409).json({ error: 'username or email already taken' });
 
-  const hash = bcrypt.hashSync(String(password), 10);
-  const info = db.prepare('INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, ?)')
-    .run(username, email, hash, roleFor(username));
-  const user = byId(info.lastInsertRowid);
-  res.status(201).json({ token: sign(user), user: publicUser(user) });
+  const id = await nextId('users');
+  const user = {
+    _id: id,
+    username,
+    email,
+    password_hash: bcrypt.hashSync(String(password), 10),
+    role: roleFor(username),
+    created_at: nowStamp(),
+  };
+  await users().insertOne(user);
+  // `row()` before signing: the token's `sub` and the body's `id` must be the
+  // plain number, not the raw document, whose key is still `_id`.
+  const out = row(user);
+  res.status(201).json({ token: sign(out), user: publicUser(out) });
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) return res.status(400).json({ error: 'username and password are required' });
-  const user = db.prepare('SELECT * FROM users WHERE username = ? OR email = ?').get(username, username);
-  if (!user || !bcrypt.compareSync(String(password), user.password_hash)) {
+  const found = await users().findOne({ $or: [{ username }, { email: username }] });
+  if (!found || !bcrypt.compareSync(String(password), found.password_hash)) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
   // Re-derived on every login, so naming an account in ADMIN_USERNAMES promotes
   // it the next time that person signs in rather than only at creation.
-  const wanted = roleFor(user.username);
-  if (wanted !== user.role) {
-    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(wanted, user.id);
-    user.role = wanted;
+  const wanted = roleFor(found.username);
+  if (wanted !== found.role) {
+    await users().updateOne({ _id: found._id }, { $set: { role: wanted } });
+    found.role = wanted;
   }
+  const user = row(found);
   res.json({ token: sign(user), user: publicUser(user) });
 });
 
-router.get('/me', requireAuth, (req, res) => {
-  const user = byId(req.user.sub);
+router.get('/me', requireAuth, async (req, res) => {
+  const user = await byId(req.user.sub);
   if (!user) return res.status(404).json({ error: 'User not found' });
   res.json({ user: publicUser(user) });
 });
 
 /// A fresh token for a session that is still valid. Without this, the week-old
 /// token a student kept in their app simply stops working mid-exercise.
-router.post('/refresh', requireAuth, (req, res) => {
-  const user = byId(req.user.sub);
+router.post('/refresh', requireAuth, async (req, res) => {
+  const user = await byId(req.user.sub);
   if (!user) return res.status(404).json({ error: 'User not found' });
   res.json({ token: sign(user), user: publicUser(user) });
 });
 
-router.patch('/me', requireAuth, (req, res) => {
+router.patch('/me', requireAuth, async (req, res) => {
   const { username, email } = req.body || {};
-  const user = byId(req.user.sub);
+  const user = await users().findOne({ _id: req.user.sub });
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   const nextName = username === undefined ? user.username : String(username).trim();
@@ -70,61 +81,75 @@ router.patch('/me', requireAuth, (req, res) => {
   if (!nextName) return res.status(400).json({ error: 'username cannot be empty' });
   if (nextEmail && !nextEmail.includes('@')) return res.status(400).json({ error: 'email looks invalid' });
 
-  const taken = db.prepare('SELECT id FROM users WHERE id != ? AND (username = ? OR email = ?)')
-    .get(user.id, nextName, nextEmail || user.email);
+  const taken = await users().findOne({
+    _id: { $ne: user._id },
+    $or: [{ username: nextName }, { email: nextEmail || user.email }],
+  });
   if (taken) return res.status(409).json({ error: 'username or email already taken' });
 
-  db.prepare('UPDATE users SET username = ?, email = ? WHERE id = ?').run(nextName, nextEmail, user.id);
-  const updated = byId(user.id);
+  await users().updateOne({ _id: user._id }, { $set: { username: nextName, email: nextEmail } });
+  user.username = nextName;
+  user.email = nextEmail;
   // The username can be the admin marker, so the role is re-derived with it.
-  const wanted = roleFor(updated.username);
-  if (wanted !== updated.role) {
-    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(wanted, updated.id);
-    updated.role = wanted;
+  const wanted = roleFor(nextName);
+  if (wanted !== user.role) {
+    await users().updateOne({ _id: user._id }, { $set: { role: wanted } });
+    user.role = wanted;
   }
+  const updated = row(user);
   res.json({ token: sign(updated), user: publicUser(updated) });
 });
 
-router.post('/password', requireAuth, (req, res) => {
+router.post('/password', requireAuth, async (req, res) => {
   const { current, next } = req.body || {};
-  const user = byId(req.user.sub);
+  const user = await users().findOne({ _id: req.user.sub });
   if (!user) return res.status(404).json({ error: 'User not found' });
   if (!current || !next) return res.status(400).json({ error: 'current and next password are required' });
   if (String(next).length < 6) return res.status(400).json({ error: 'password must be at least 6 characters' });
   if (!bcrypt.compareSync(String(current), user.password_hash)) {
     return res.status(401).json({ error: 'Current password is wrong' });
   }
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-    .run(bcrypt.hashSync(String(next), 10), user.id);
+  await users().updateOne({ _id: user._id }, { $set: { password_hash: bcrypt.hashSync(String(next), 10) } });
   res.json({ ok: true });
 });
 
 /// Admin only: who is on the account, with their quiz and run counts. The
-/// list is what makes the role worth having in a school demo.
-router.get('/users', requireAuth, (req, res) => {
+/// list is what makes the role worth having in a school demo. Two grouped
+/// counts rather than a count per row: seventeen accounts would otherwise be
+/// thirty-four round trips to Frankfurt for one screen.
+router.get('/users', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const rows = db.prepare(`
-    SELECT u.id, u.username, u.email, u.role, u.created_at,
-           (SELECT COUNT(*) FROM executions e WHERE e.user_id = u.id) AS runs,
-           (SELECT COUNT(*) FROM quiz_attempts a WHERE a.user_id = u.id) AS quizzes
-    FROM users u ORDER BY u.username`).all();
-  res.json({ items: rows });
+  const [list, runs, quizzes] = await Promise.all([
+    users().find({}, { projection: { password_hash: 0 } }).sort({ username: 1 }).toArray(),
+    col('executions').aggregate([{ $group: { _id: '$user_id', n: { $sum: 1 } } }]).toArray(),
+    col('quiz_attempts').aggregate([{ $group: { _id: '$user_id', n: { $sum: 1 } } }]).toArray(),
+  ]);
+  const countOf = (grouped) => Object.fromEntries(grouped.map((g) => [g._id, g.n]));
+  const runCounts = countOf(runs);
+  const quizCounts = countOf(quizzes);
+  res.json({
+    items: rows(list).map((u) => ({
+      ...u,
+      runs: runCounts[u.id] ?? 0,
+      quizzes: quizCounts[u.id] ?? 0,
+    })),
+  });
 });
 
 /// Admin only: change a role by hand, in case the env list is not enough for
 /// the demo. Refuses to demote the last admin, which would lock everyone out.
-router.patch('/users/:id/role', requireAuth, (req, res) => {
+router.patch('/users/:id/role', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { role } = req.body || {};
   if (!['admin', 'student'].includes(role)) return res.status(400).json({ error: 'role must be admin or student' });
-  const target = byId(Number(req.params.id));
+  const target = await byId(Number(req.params.id));
   if (!target) return res.status(404).json({ error: 'User not found' });
   if (target.role === 'admin' && role !== 'admin') {
-    const admins = db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'admin'").get().c;
+    const admins = await users().countDocuments({ role: 'admin' });
     if (admins <= 1) return res.status(409).json({ error: 'cannot demote the last admin' });
   }
-  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, target.id);
-  res.json({ user: publicUser(byId(target.id)) });
+  await users().updateOne({ _id: target.id }, { $set: { role } });
+  res.json({ user: publicUser(await byId(target.id)) });
 });
 
 export default router;
