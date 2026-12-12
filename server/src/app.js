@@ -7,6 +7,8 @@ import forumRouter from './routes/forum.js';
 import projectsRouter from './routes/projects.js';
 import libsRouter from './routes/libs.js';
 import sharesRouter from './routes/shares.js';
+import adminRouter from './routes/admin.js';
+import { adminHtml } from './adminPage.js';
 
 /// Express 4 does not await a handler. With SQLite every query was synchronous,
 /// so a broken one threw inside the handler and the error middleware answered
@@ -46,6 +48,14 @@ app.use('/api/forum', mount(forumRouter));
 app.use('/api/projects', mount(projectsRouter));
 app.use('/api/libs', mount(libsRouter));
 app.use('/api/shares', mount(sharesRouter));
+app.use('/api/admin', mount(adminRouter));
+// `no-store` so a teacher who reloaded the page after a server change gets the
+// new markup instead of the browser's copy - the same trap as a stale web bundle.
+app.get('/admin', (req, res) => {
+  res.set('content-type', 'text/html; charset=utf-8');
+  res.set('cache-control', 'no-store');
+  res.send(adminHtml);
+});
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {

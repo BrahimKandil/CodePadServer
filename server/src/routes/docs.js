@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { col, nextId, nowStamp, row, rows } from '../db.js';
-import { requireAuth, requireRole, optionalAuth } from '../middleware/auth.js';
+import { requireAuth, requireAdmin, optionalAuth } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -361,7 +361,7 @@ router.post('/:slug/quiz/submit', requireAuth, async (req, res) => {
   res.json({ score, total: questions.length, progress });
 });
 
-router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
+router.post('/', requireAuth, requireAdmin, async (req, res) => {
   const { slug, language, title, body } = req.body || {};
   if (!slug || !language || !title || !body) return res.status(400).json({ error: 'slug, language, title, body required' });
   if (await docs().findOne({ slug }, { projection: { _id: 1 } })) {
@@ -376,6 +376,81 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
     // The unique slug index still wins a race with the check above.
     res.status(409).json({ error: 'slug already exists' });
   }
+});
+
+/// Admin only, and the one place `answer_index` leaves the server: an editor
+/// that cannot see the stored answer could not pre-fill the form, so saving it
+/// would silently empty every quiz on the page. Every other read of a doc goes
+/// through `publicQuizzes`, which strips it.
+router.get('/:slug/full', requireAuth, requireAdmin, async (req, res) => {
+  const doc = row(await docs().findOne({ slug: req.params.slug }));
+  if (!doc) return res.status(404).json({ error: 'doc not found' });
+  res.json({
+    slug: doc.slug, language: doc.language, title: doc.title, body: doc.body,
+    quizzes: doc.quizzes || [],
+  });
+});
+
+/// Validation is the same all-or-nothing pass the list on the client expects:
+/// an option list has to be an array of strings and the answer has to point into
+/// it, or the page would render a question nobody can answer.
+const readQuizzes = (raw) => {
+  if (!Array.isArray(raw)) return { error: 'quizzes must be a list' };
+  if (raw.length > 20) return { error: 'too many questions (max 20)' };
+  const quizzes = [];
+  for (const q of raw) {
+    const question = String(q?.question ?? '').trim().slice(0, 400);
+    const options = (Array.isArray(q?.options) ? q.options : [])
+      .map((o) => String(o).slice(0, 200)).filter((o) => o.length > 0);
+    const answer = Number(q?.answer_index);
+    if (!question) return { error: 'every question needs its text' };
+    if (options.length < 2) return { error: `${question.slice(0, 40)} needs at least two options` };
+    if (!Number.isInteger(answer) || answer < 0 || answer >= options.length) {
+      return { error: `${question.slice(0, 40)} has no answer inside its options` };
+    }
+    quizzes.push({ question, options, answer_index: answer });
+  }
+  return { quizzes };
+};
+
+router.put('/:slug', requireAuth, requireAdmin, async (req, res) => {
+  const doc = await docs().findOne({ slug: req.params.slug });
+  if (!doc) return res.status(404).json({ error: 'doc not found' });
+
+  const set = {};
+  if (req.body?.title !== undefined) {
+    const title = String(req.body.title).trim().slice(0, 120);
+    if (!title) return res.status(400).json({ error: 'title cannot be empty' });
+    set.title = title;
+  }
+  if (req.body?.language !== undefined) set.language = String(req.body.language).trim().toLowerCase();
+  if (req.body?.body !== undefined) {
+    const body = String(req.body.body);
+    if (!body.trim()) return res.status(400).json({ error: 'body cannot be empty' });
+    if (body.length > 200_000) return res.status(400).json({ error: 'body too long' });
+    set.body = body;
+  }
+  if (req.body?.quizzes !== undefined) {
+    const parsed = readQuizzes(req.body.quizzes);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    set.quizzes = parsed.quizzes;
+  }
+  if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing to change' });
+
+  // A page is the seed of its own slug, so an admin who renames it must not
+  // expect `ensureSeed()` to hand the old one back on the next boot.
+  await docs().updateOne({ _id: doc._id }, { $set: set });
+  res.json({ slug: doc.slug, changed: Object.keys(set) });
+});
+
+router.delete('/:slug', requireAuth, requireAdmin, async (req, res) => {
+  const doc = await docs().findOne({ slug: req.params.slug }, { projection: { _id: 1 } });
+  if (!doc) return res.status(404).json({ error: 'doc not found' });
+  await docs().deleteOne({ _id: doc._id });
+  // The attempts hang on `doc_id`; left behind they would keep counting towards
+  // the roster's quiz totals for a page that no longer exists.
+  await attempts().deleteMany({ doc_id: doc._id });
+  res.status(204).end();
 });
 
 export default router;

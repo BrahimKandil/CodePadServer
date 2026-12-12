@@ -31,7 +31,7 @@ npm install
 npm start                   # http://localhost:3000
 ```
 Smoke test: `curl http://localhost:3000/health`.
-Server tests: `npm test` (Node's own runner, 6 files / 59 named cases). It needs the cluster
+Server tests: `npm test` (Node's own runner, 6 files / 69 named cases). It needs the cluster
 reachable: the server has no local database any more, so neither do its tests. The two suites that
 write use their own databases (`codepad_test`, `codepad_api_test`) and clear themselves.
 Demo content for the Forum tab: `npm run seed:demo` adds 8 threads with replies and votes under four
@@ -105,6 +105,26 @@ LIBS_MAX_DEPS=8 LIBS_MAX_INSTALLS_PER_HOUR=10 npm start
 ```
 
 The app exposes it as the `!install <package>` command line in the console header (My libraries).
+
+### One file, read by somebody else
+The editor's top bar shares a **file**, not a project: `POST /api/shares` invites an account by username
+or email, and the invitation is stored as a `(project_id, path)` row. Nothing is mailed and nothing is
+pushed — the row is the notification, so the app's bell reads `GET /api/shares/inbox` and its badge is
+the number still unanswered. Accepting turns the file into a **reader** copy: the same text, no write
+path back (`PUT /api/projects/:id` still refuses anyone but the owner), plus comments the owner sees.
+A stranger asking for a file they were never invited to gets a 404 rather than a 403, so no route here
+can be walked to discover which projects exist. `GET /api/auth/lookup` feeds the picker, and answers with
+`sa…i.b@…tn` instead of an address: an invitation endpoint that doubled as a directory of the class would
+not belong in a school app.
+
+### Who watches the class
+`ADMIN_USERNAMES` in `server/.env` is the only way an account becomes an admin, and the role is re-read
+from the database on every admin call — demoting someone takes their powers back on the next request
+instead of on the next week. Two surfaces use it: the in-app Admin tab (hidden for a student) and the
+page the backend serves at **`http://<server>:3000/admin`**, which needs no Flutter build and calls the
+same origin it was served from, so it survives a change of IP. It shows the totals (accounts, projects,
+files, runs and failures, quiz tries, invitations waiting, live library leases, sandbox queue), any
+account's own inventory, every project's tree, and the documentation and forum editor.
 
 ## Run the frontend
 ```bash

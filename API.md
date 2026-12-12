@@ -159,6 +159,43 @@ before a page existed still receives it. Nine pages ship: python, javascript, ja
 | POST | `/api/forum/threads/:id/vote` | Bearer | `{value:-1|1}` | 200 `{score}` |
 | DELETE | `/api/forum/threads/:id` | author/admin | – | 204 |
 
+## Administration — owner: Toi
+`GET /admin` serves the teacher's page from the backend itself (no build, no baked address,
+`cache-control: no-store`). It keeps the token in a variable, never in localStorage, and writes every
+student-supplied string with `textContent`, because a username and a forum post end up on this page.
+
+| Method | Path | Auth | Body | Success |
+|---|---|---|---|---|
+| GET | `/admin` | – | – | 200 `text/html` |
+| GET | `/api/admin/overview` | admin | – | 200 `{counts,languages,recent_runs,new_accounts,queue}` |
+| GET | `/api/admin/projects` | admin | – | 200 `{items:[{id,name,owner_id,owner,files,created_at,updated_at}]}` |
+| GET | `/api/admin/projects/:id` | admin | – | 200 `{id,name,owner,folders,updated_at,files:[...],readers,comments}` |
+| DELETE | `/api/admin/projects/:id` | admin | – | 200 `{deleted:<id>}` (cascades shares + comments) |
+| GET | `/api/admin/users/:id` | admin | – | 200 `{user,counts,projects,recent_runs,quizzes,shared_by_them,shared_with_them,libraries}` |
+| POST | `/api/admin/users/:id/password` | admin | `{password}` | 200 `{ok:true}` |
+| DELETE | `/api/admin/users/:id` | admin | – | 200 `{deleted,projects,threads}` |
+| GET | `/api/docs/:slug/full` | admin | – | 200 `{slug,language,title,body,quizzes:[{question,options,answer_index}]}` |
+| PUT | `/api/docs/:slug` | admin | `{title?,language?,body?,quizzes?}` | 200 `{slug,changed:[field,...]}` |
+| DELETE | `/api/docs/:slug` | admin | – | 204 (takes the quiz tries with it) |
+| PATCH | `/api/forum/threads/:id` | author or admin | `{title?,body?,tags?}` | 200 `{id,changed}` (stamps `edited_at`) |
+| DELETE | `/api/forum/replies/:id` | author or admin | – | 204 |
+
+`GET /api/admin/overview` is `$group`/`countDocuments` only — one pass per number, never a loop over
+rows, and `files` is a `$size` sum so no project's tree crosses the network for a counter.
+
+**The role is re-read from the database on every admin call** (`isFreshAdmin` in
+`src/middleware/auth.js`). A JWT carries the role as it looked when it was signed and lives a week, so
+without that check a token handed out before a demotion - or before an account was deleted - would keep
+admin powers for the rest of that week. Student routes keep trusting the token: they only ever reach the
+caller's own rows, and a round trip to Frankfurt on every keystroke-sync would cost the class more than
+it buys.
+
+Deleting an account is the one route that writes into every module's collection at once, because leaving
+an orphan id in `projects` or `threads` breaks those lists for the student who sees them. It refuses to
+delete the caller. Note what it cannot undo: a token already signed by that account keeps passing
+`requireAuth` until it expires - stateless JWTs cannot be recalled one at a time, which is why
+`JWT_SECRET` rotation is the documented kill switch for a whole deployment.
+
 ## Shared
 | Method | Path | Auth | Success |
 |---|---|---|---|

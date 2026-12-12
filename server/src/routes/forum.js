@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { col, nextId, nowStamp, row, rows } from '../db.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, isFreshAdmin } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -88,7 +88,7 @@ router.get('/threads/:id', async (req, res) => {
     { $lookup: { from: 'users', localField: 'author_id', foreignField: '_id', as: 'author' } },
     { $unwind: '$author' },
     { $project: {
-        author_id: 1, title: 1, body: 1, tags: 1, created_at: 1,
+        author_id: 1, title: 1, body: 1, tags: 1, created_at: 1, edited_at: 1,
         author: '$author.username',
       } },
   ]).toArray();
@@ -155,7 +155,7 @@ router.delete('/threads/:id', requireAuth, async (req, res) => {
   const t = id === null ? null
     : await threads().findOne({ _id: id }, { projection: { author_id: 1 } });
   if (!t) return res.status(404).json({ error: 'thread not found' });
-  if (t.author_id !== req.user.sub && req.user.role !== 'admin') {
+  if (t.author_id !== req.user.sub && !(await isFreshAdmin(req))) {
     return res.status(403).json({ error: 'only author or admin can delete' });
   }
   // ON DELETE CASCADE, spelled out in the handler: the thread plus the two
@@ -166,6 +166,46 @@ router.delete('/threads/:id', requireAuth, async (req, res) => {
     replies().deleteMany({ thread_id: t._id }),
     votes().deleteMany({ thread_id: t._id }),
   ]);
+  res.status(204).end();
+});
+
+/// Author fixes their own typo, admin keeps a title from misleading the class.
+/// Deliberately does not move `author_id`: a thread is the evidence of who asked.
+router.patch('/threads/:id', requireAuth, async (req, res) => {
+  const id = idOf(req.params.id);
+  const t = id === null ? null : await threads().findOne({ _id: id });
+  if (!t) return res.status(404).json({ error: 'thread not found' });
+  if (t.author_id !== req.user.sub && !(await isFreshAdmin(req))) {
+    return res.status(403).json({ error: 'only author or admin can edit' });
+  }
+  const set = {};
+  if (req.body?.title !== undefined) {
+    const title = String(req.body.title).trim().slice(0, 140);
+    if (!title) return res.status(400).json({ error: 'title cannot be empty' });
+    set.title = title;
+  }
+  if (req.body?.body !== undefined) {
+    const body = String(req.body.body).trim();
+    if (!body) return res.status(400).json({ error: 'body cannot be empty' });
+    set.body = body.slice(0, 20_000);
+  }
+  if (req.body?.tags !== undefined) set.tags = String(req.body.tags).trim().slice(0, 120);
+  if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing to change' });
+  set.edited_at = nowStamp();
+  await threads().updateOne({ _id: t._id }, { $set: set });
+  res.json({ id: t._id, changed: Object.keys(set) });
+});
+
+/// The thread route above already lets an admin remove a whole question; this is
+/// the smaller hammer, for one answer that is spam or wrong.
+router.delete('/replies/:id', requireAuth, async (req, res) => {
+  const id = idOf(req.params.id);
+  const r = id === null ? null : await replies().findOne({ _id: id });
+  if (!r) return res.status(404).json({ error: 'reply not found' });
+  if (r.author_id !== req.user.sub && !(await isFreshAdmin(req))) {
+    return res.status(403).json({ error: 'only author or admin can delete' });
+  }
+  await replies().deleteOne({ _id: r._id });
   res.status(204).end();
 });
 

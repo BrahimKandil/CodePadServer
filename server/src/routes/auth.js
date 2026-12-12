@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { col, nextId, nowStamp, row, rows } from '../db.js';
 import { config, roleFor } from '../config.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, isFreshAdmin } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -153,7 +153,7 @@ router.get('/lookup', requireAuth, async (req, res) => {
 /// counts rather than a count per row: seventeen accounts would otherwise be
 /// thirty-four round trips to Frankfurt for one screen.
 router.get('/users', requireAuth, async (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!(await isFreshAdmin(req))) return res.status(403).json({ error: 'Forbidden' });
   const [list, runs, quizzes] = await Promise.all([
     users().find({}, { projection: { password_hash: 0 } }).sort({ username: 1 }).toArray(),
     col('executions').aggregate([{ $group: { _id: '$user_id', n: { $sum: 1 } } }]).toArray(),
@@ -174,7 +174,7 @@ router.get('/users', requireAuth, async (req, res) => {
 /// Admin only: change a role by hand, in case the env list is not enough for
 /// the demo. Refuses to demote the last admin, which would lock everyone out.
 router.patch('/users/:id/role', requireAuth, async (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!(await isFreshAdmin(req))) return res.status(403).json({ error: 'Forbidden' });
   const { role } = req.body || {};
   if (!['admin', 'student'].includes(role)) return res.status(400).json({ error: 'role must be admin or student' });
   const target = await byId(Number(req.params.id));

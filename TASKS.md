@@ -144,9 +144,20 @@ Delivered in two announced phases, so a broken share cannot block the demo:
 - [ ] P-02 Front of the share: the button in the editor's top bar, the invite popup with the name/mail
       search, the bell with its badge, and accepted files imported **read-only** with a comments panel
       (reader writes the note, owner reads it). Sheet on a phone, side panel on a window (16)
-- [ ] P-03 Admin, server side (`R-04`): `/api/admin/*` for the counters, another user's detail, and
-      read/write of docs, threads and projects that are not yours, plus one page at `GET /admin` rendered
-      by the backend so the teacher needs no Flutter build (16)
+- [x] P-03 Admin, server side (`R-04`), done 2026-12-12: `/api/admin/overview` (every total from
+      `$group`/`countDocuments`, never a loop), `/api/admin/projects[/:id]` (any tree, with its readers and
+      comments, plus admin delete that cascades the shares), `/api/admin/users/:id` (what one account
+      owns), `POST /api/admin/users/:id/password` (a reset that can never read the old one), and
+      `DELETE /api/admin/users/:id` (the one route that writes into every collection at once, because an
+      orphan id breaks those lists). Content editing went to its owner module: `GET /api/docs/:slug/full`,
+      `PUT`, `DELETE`, `PATCH /api/forum/threads/:id` (stamped `edited_at`), `DELETE /api/forum/replies/:id`.
+      `GET /admin` is served by the backend itself: one HTML file in `src/adminPage.js`, token kept in a
+      variable, every student string written with `textContent`. Found on the way and fixed: a JWT carries
+      the role it was signed with for a **week**, so `isFreshAdmin` re-reads it for every admin call —
+      without it, demoting or deleting an account would leave it in charge until its token expired
+      (8 `node --test` cases). The page itself opens in a browser with an empty console; what has **not**
+      been seen on screen is a dashboard full of rows, because nobody is an admin yet - it needs
+      `ADMIN_USERNAMES=` in `server/.env` (16)
 - [ ] P-04 Admin, front side (`R-04`): a 6th destination that only appears when `session.role == 'admin'`,
       the nav list becoming computed so the `IndexedStack` index still matches the destination index (10)
 - [ ] P-05 Git, server side: `/api/git/*` over the GitHub REST API — list the account's repos, import a

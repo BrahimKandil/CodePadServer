@@ -398,6 +398,7 @@ test('the HTTP API on MongoDB', async (t) => {
       body: { username: 'api_other', email: 'api_other@x.tn', password: 'secret123' },
     });
     state.otherToken = other.json.token;
+    state.otherId = other.json.user.id;
 
     const push = await http('POST', '/api/projects', {
       token: state.stuToken,
@@ -514,6 +515,211 @@ test('the HTTP API on MongoDB', async (t) => {
       state.shareProject);
     assert.equal(await col('shares').countDocuments({ project_id: state.shareProject }), 0);
     assert.equal(await col('comments').countDocuments({ project_id: state.shareProject }), 0);
+  });
+
+  await t.test('the admin page is served by the backend, next to the api it calls', async () => {
+    const res = await fetch(`${base}/admin`, { signal: AbortSignal.timeout(30_000) });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/html/);
+    const html = await res.text();
+    assert.ok(html.includes('CodePad'), 'the markup ships with the server, not with a build');
+    assert.ok(html.includes('/api/admin/overview'), 'and it calls the same origin it came from');
+    assert.equal((await http('GET', '/api/admin/overview')).status, 401);
+    assert.equal((await http('GET', '/api/admin/overview', { token: state.stuToken })).status, 403,
+      'a student token cannot read a single row of it');
+  });
+
+  await t.test('the overview counts once and names the runs it lists', async () => {
+    const push = await http('POST', '/api/projects', {
+      token: state.stuToken,
+      body: {
+        name: 'admin-seen',
+        folders: [],
+        files: [
+          { path: 'a.py', language: 'python', content: 'x=1', stdin: '' },
+          { path: 'b.py', language: 'python', content: 'y=2', stdin: '' },
+        ],
+      },
+    });
+    state.adminProject = push.json.id;
+
+    const r = await http('GET', '/api/admin/overview', { token: state.adminToken });
+    assert.equal(r.status, 200);
+    assert.ok(r.json.counts.users >= 3, JSON.stringify(r.json.counts));
+    assert.equal(r.json.counts.admins, 1);
+    assert.ok(r.json.counts.files >= 2, 'files are summed inside the cluster');
+    assert.ok(r.json.counts.readers_active >= 0);
+    assert.ok(r.json.recent_runs.every((x) => typeof x.author === 'string'), 'a run names its student');
+    assert.ok(r.json.new_accounts.every((u) => u.password_hash === undefined && Number.isInteger(u.id)));
+    assert.ok(Number.isInteger(r.json.queue.maxInflight), 'the sandbox queue is reported too');
+  });
+
+  await t.test('a role only lasts as long as the database says it does', async () => {
+    // The token is a copy of the role taken when it was signed. A week is a long
+    // time, so the admin surface re-reads it: this is the difference between a
+    // demotion meaning "you lose the powers" and meaning "you lose them on
+    // Monday". The student routes keep trusting the token, and pay nothing.
+    await http('PATCH', `/api/auth/users/${state.stuId}/role`, {
+      token: state.adminToken, body: { role: 'admin' },
+    });
+    // Signing in re-derives the role from ADMIN_USERNAMES, so the way an account
+    // holds an admin claim is a refresh: that route re-signs from the database.
+    const promoted = await http('POST', '/api/auth/refresh', { token: state.stuToken });
+    assert.equal(promoted.json.user.role, 'admin');
+    const stale = promoted.json.token;
+    assert.equal((await http('GET', '/api/admin/overview', { token: stale })).status, 200,
+      'while the account is an admin, the page opens');
+
+    await http('PATCH', `/api/auth/users/${state.stuId}/role`, {
+      token: state.adminToken, body: { role: 'student' },
+    });
+    assert.equal((await http('GET', '/api/admin/overview', { token: stale })).status, 403,
+      'the same token, signed minutes ago, no longer reaches another account');
+    assert.equal((await http('GET', '/api/auth/users', { token: stale })).status, 403);
+    assert.equal((await http('PUT', '/api/docs/sql', { token: stale, body: { title: 'hijacked' } })).status, 403);
+    assert.equal((await http('GET', '/api/exec/history', { token: state.stuToken })).status, 200,
+      'and the student routes still work for them');
+  });
+
+  await t.test('an admin reads one account and can hand out a new password', async () => {
+    const d = await http('GET', `/api/admin/users/${state.stuId}`, { token: state.adminToken });
+    assert.equal(d.status, 200);
+    assert.equal(d.json.user.password_hash, undefined);
+    assert.equal(d.json.user.username, 'api_stu');
+    assert.ok(d.json.projects.some((p) => p.id === state.adminProject));
+    assert.equal(d.json.counts.files, 2);
+    assert.ok(d.json.counts.runs >= 1, 'the runs counted are not capped by the 15 listed');
+    assert.ok(Array.isArray(d.json.shared_by_them));
+
+    assert.equal((await http('GET', `/api/admin/users/${state.stuId}`, { token: state.stuToken })).status, 403);
+    assert.equal((await http('GET', '/api/admin/users/999999', { token: state.adminToken })).status, 404);
+    assert.equal((await http('POST', `/api/admin/users/${state.stuId}/password`, {
+      token: state.adminToken, body: { password: '12' },
+    })).status, 400);
+    assert.equal((await http('POST', '/api/admin/users/999999/password', {
+      token: state.adminToken, body: { password: 'resetpass' },
+    })).status, 404);
+    const reset = await http('POST', `/api/admin/users/${state.stuId}/password`, {
+      token: state.adminToken, body: { password: 'resetpass' },
+    });
+    assert.equal(reset.json.ok, true);
+    const back = await http('POST', '/api/auth/login', { body: { username: 'api_stu', password: 'resetpass' } });
+    assert.equal(back.status, 200);
+    assert.equal((await http('POST', '/api/auth/login', {
+      body: { username: 'api_stu', password: 'secret456' },
+    })).status, 401, 'the old password is gone, and the admin page never learned it');
+    state.stuToken = back.json.token;
+  });
+
+  await t.test('an admin edits documentation, and the answers travel only to them', async () => {
+    const created = await http('POST', '/api/docs', {
+      token: state.adminToken,
+      body: { slug: 'admin-doc', language: 'python', title: 'Admin doc', body: 'first text' },
+    });
+    assert.equal(created.status, 201);
+    state.adminDocId = (await col('docs').findOne({ slug: 'admin-doc' }))._id;
+
+    const put = await http('PUT', '/api/docs/admin-doc', {
+      token: state.adminToken,
+      body: { title: 'Renamed', quizzes: [{ question: '2+2?', options: ['3', '4'], answer_index: 1 }] },
+    });
+    assert.equal(put.status, 200);
+    assert.deepEqual(put.json.changed.sort(), ['quizzes', 'title']);
+
+    const publicView = await http('GET', '/api/docs/admin-doc');
+    assert.equal(publicView.json.title, 'Renamed');
+    assert.equal(publicView.json.quizzes[0].answer_index, undefined, 'the learner still gets no answer');
+    const full = await http('GET', '/api/docs/admin-doc/full', { token: state.adminToken });
+    assert.equal(full.json.quizzes[0].answer_index, 1, 'the editor has to see it to keep it');
+    assert.equal((await http('GET', '/api/docs/admin-doc/full', { token: state.stuToken })).status, 403);
+    assert.equal((await http('PUT', '/api/docs/admin-doc', {
+      token: state.stuToken, body: { title: 'nope' },
+    })).status, 403);
+    assert.equal((await http('PUT', '/api/docs/admin-doc', { token: state.adminToken, body: {} })).status, 400);
+    assert.equal((await http('PUT', '/api/docs/admin-doc', {
+      token: state.adminToken, body: { quizzes: [{ question: 'x', options: ['a'], answer_index: 0 }] },
+    })).status, 400, 'one option is not a question');
+    assert.equal((await http('PUT', '/api/docs/admin-doc', {
+      token: state.adminToken, body: { quizzes: [{ question: 'x', options: ['a', 'b'], answer_index: 5 }] },
+    })).status, 400, 'the answer has to point inside its options');
+
+    const tried = await http('POST', '/api/docs/admin-doc/quiz/submit', {
+      token: state.stuToken, body: { answers: [1] },
+    });
+    assert.equal(tried.json.score, 1);
+    assert.equal((await http('DELETE', '/api/docs/admin-doc', { token: state.stuToken })).status, 403);
+    assert.equal((await http('DELETE', '/api/docs/admin-doc', { token: state.adminToken })).status, 204);
+    assert.equal((await http('GET', '/api/docs/admin-doc')).status, 404);
+    assert.equal(await col('quiz_attempts').countDocuments({ doc_id: state.adminDocId }), 0,
+      'the tries on a deleted page go with it');
+  });
+
+  await t.test('moderation reaches a thread and a reply the caller did not write', async () => {
+    const thread = await http('POST', '/api/forum/threads', {
+      token: state.stuToken, body: { title: 'Need help', body: 'my run hangs', tags: 'python' },
+    });
+    const reply = await http('POST', `/api/forum/threads/${thread.json.id}/replies`, {
+      token: state.otherToken, body: { body: 'same here' },
+    });
+    assert.equal((await http('PATCH', `/api/forum/threads/${thread.json.id}`, {
+      token: state.otherToken, body: { title: 'hijacked' },
+    })).status, 403, 'a stranger cannot retitle someone else question');
+    const edit = await http('PATCH', `/api/forum/threads/${thread.json.id}`, {
+      token: state.adminToken, body: { title: 'Need help with a hanging run', tags: 'python,runs' },
+    });
+    assert.equal(edit.status, 200);
+    const read = await http('GET', `/api/forum/threads/${thread.json.id}`);
+    assert.equal(read.json.thread.title, 'Need help with a hanging run');
+    assert.ok(read.json.thread.edited_at, 'the edit is stamped, not hidden');
+    assert.equal((await http('PATCH', '/api/forum/threads/abc', {
+      token: state.adminToken, body: { title: 'x' },
+    })).status, 404, 'a non-numeric id answers instead of reaching the driver');
+    assert.equal((await http('PATCH', `/api/forum/threads/${thread.json.id}`, {
+      token: state.adminToken, body: {},
+    })).status, 400);
+
+    assert.equal((await http('DELETE', `/api/forum/replies/${reply.json.id}`, { token: state.adminToken })).status, 204);
+    assert.equal((await http('GET', `/api/forum/threads/${thread.json.id}`)).json.replies.length, 0);
+    assert.equal((await http('DELETE', '/api/forum/replies/999999', { token: state.adminToken })).status, 404);
+    assert.equal((await http('DELETE', `/api/forum/threads/${thread.json.id}`, { token: state.adminToken })).status, 204);
+  });
+
+  await t.test('every project is visible to an admin and an account deletion leaves nothing behind', async () => {
+    const list = await http('GET', '/api/admin/projects', { token: state.adminToken });
+    const seen = list.json.items.find((p) => p.id === state.adminProject);
+    assert.equal(seen.owner, 'api_stu', 'the list says whose it is');
+    assert.equal(seen.files, 2);
+    assert.equal(seen.name, 'admin-seen');
+
+    const one = await http('GET', `/api/admin/projects/${state.adminProject}`, { token: state.adminToken });
+    assert.equal(one.json.owner.username, 'api_stu');
+    assert.deepEqual(one.json.files.map((f) => f.path), ['a.py', 'b.py']);
+    assert.equal(one.json.files[0].content, 'x=1', 'the tree itself, which the student list never sends');
+    assert.equal((await http('GET', '/api/admin/projects/999999', { token: state.adminToken })).status, 404);
+    assert.equal((await http('DELETE', '/api/admin/projects/999999', { token: state.adminToken })).status, 404);
+
+    // api_other owns a project and has handed a reading invitation to api_stu.
+    const own = await http('POST', '/api/projects', {
+      token: state.otherToken,
+      body: { name: 'to-vanish', folders: [], files: [{ path: 'v.py', language: 'python', content: 'v=1', stdin: '' }] },
+    });
+    const inv = await http('POST', '/api/shares', {
+      token: state.otherToken, body: { project_id: own.json.id, path: 'v.py', to: 'api_stu' },
+    });
+    assert.equal(inv.status, 201);
+
+    assert.equal((await http('DELETE', `/api/admin/users/${state.adminId}`, { token: state.adminToken })).status, 400,
+      'an admin cannot delete the account they are signed in with');
+    const gone = await http('DELETE', `/api/admin/users/${state.otherId}`, { token: state.adminToken });
+    assert.equal(gone.json.deleted, state.otherId);
+    assert.equal((await http('GET', `/api/admin/users/${state.otherId}`, { token: state.adminToken })).status, 404);
+    assert.equal(await col('projects').countDocuments({ owner_id: state.otherId }), 0);
+    assert.equal(await col('shares').countDocuments({ project_id: own.json.id }), 0);
+    assert.equal((await http('GET', '/api/shares/inbox', { token: state.stuToken })).json.items.length, 0,
+      'the phantom invitation disappeared with the account that sent it');
+    assert.equal((await http('POST', '/api/auth/login', {
+      body: { username: 'api_other', password: 'secret123' },
+    })).status, 401);
   });
 
   await t.test('an unknown path is the same JSON 404 as before', async () => {
