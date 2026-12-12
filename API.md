@@ -58,8 +58,9 @@ delete the file and the permission is gone with it — the safe direction for a 
 | DELETE | `/api/shares/file/comments/:id` | author, file owner, or admin | – | 204 |
 
 `status` is `invited` → `accepted` \| `declined`. There is no mail and no push: the row itself is the
-notification, which is why `GET /api/shares/inbox` also returns `unread` (the count of `invited`) for the
-bell badge, and why one call answers both "what am I being asked" and "what can I already open".
+notification, which is why `GET /api/shares/inbox` also returns `unread` (the count of `invited` rows
+whose file still exists) for the bell badge, and why one call answers both "what am I being asked" and
+"what can I already open".
 
 | Case | Answer |
 |---|---|
@@ -69,7 +70,7 @@ bell badge, and why one call answers both "what am I being asked" and "what can 
 | re-inviting a declined one | 200 `{note:"invitation sent again"}` — the row is re-armed, not appended |
 | the file, or the whole project, is not yours | 404, not 403, so the endpoint cannot enumerate projects |
 | a reader who was revoked, or who declined | 404 on `GET /api/shares/file` |
-| the owner deleted the file after inviting | the invitation still lists, with `available:false` |
+| the owner deleted the file after inviting | the invitation still lists, with `available:false`, and no longer counts in `unread` — an invitation nobody can answer must not keep the bell lit |
 | comment over 2 000 characters | truncated; empty after trimming is 400 |
 
 A reader **reads and annotates**; nothing here lets them write the tree, run as the owner, or remove

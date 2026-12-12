@@ -13,8 +13,9 @@ codepad/
 
 ## What it does
 - **Editor**: folders + files, syntax colouring, autocomplete, real-time problem markers (brackets,
-  unknown names, missing imports), per-file keyboard input (`stdin`), and a copy of the whole tree on
-  the account so a phone can pick up the laptop's work. The console below it is the student's
+  unknown names, missing imports), per-file keyboard input (`stdin`), one file handed to a classmate as a
+  **reader** with a bell and a note thread, and a copy of the whole tree on the account so a phone can
+  pick up the laptop's work. The console below it is the student's
   choice: drag the grip to change its height, tap it to fold it away; on a phone it starts folded,
   because an output bar that eats a third of the screen leaves nothing to type in.
 - **Execution**: python, javascript, java, c, cpp through a sandbox, plus multi-file projects bundled
@@ -110,12 +111,31 @@ The app exposes it as the `!install <package>` command line in the console heade
 The editor's top bar shares a **file**, not a project: `POST /api/shares` invites an account by username
 or email, and the invitation is stored as a `(project_id, path)` row. Nothing is mailed and nothing is
 pushed — the row is the notification, so the app's bell reads `GET /api/shares/inbox` and its badge is
-the number still unanswered. Accepting turns the file into a **reader** copy: the same text, no write
-path back (`PUT /api/projects/:id` still refuses anyone but the owner), plus comments the owner sees.
-A stranger asking for a file they were never invited to gets a 404 rather than a 403, so no route here
-can be walked to discover which projects exist. `GET /api/auth/lookup` feeds the picker, and answers with
-`sa…i.b@…tn` instead of an address: an invitation endpoint that doubled as a directory of the class would
-not belong in a school app.
+the number still waiting for an answer. Accepting turns the file into a **reader** copy: the same text,
+no write path back (`PUT /api/projects/:id` still refuses anyone but the owner), plus comments the owner
+sees. A stranger asking for a file they were never invited to gets a 404 rather than a 403, so no route
+here can be walked to discover which projects exist. `GET /api/auth/lookup` feeds the picker, and answers
+with `sa…i.b@…tn` instead of an address: an invitation endpoint that doubled as a directory of the class
+would not belong in a school app.
+
+On the phone and on the laptop the feature is three things the student already knows how to tap. The
+**share icon** in the editor's top bar opens the picker for the file on screen — it saves the buffer and
+pushes the project first, so "readers open what is on the account now" is a sentence the app is allowed
+to print. Typing a name or an address suggests accounts as the keystrokes land, and a name already
+invited disappears from the list. The **bell** lists what is waiting, with Accept and Decline on the row,
+and an accepted file appears in the drawer under *Shared with me* — read-only, never merged into the
+student's own tree, because a copy inside `_files` could be edited and pushed to someone else's account.
+Opening one gives the code and the notes: on a wide screen side by side, on a phone a Code/Notes switch,
+and tapping a line of code anchors the next note to it (tap it again to let go, and the composer always
+shows whether it will say "line 12" or "whole file"). The owner sees the roster of readers and can close a
+thread a reader raised; the controls shown are exactly the ones the server would accept, so no button is
+offered that would answer 403.
+
+Both popups are one widget drawn two ways: `showModalBottomSheet` under 600 dp, a centred `Dialog` above
+it, the same rule the rest of the app follows. The inbox polls once a minute **only while a token
+exists**, and the editor rebuilds its drawer from a signature of the unread count and the readable paths,
+so a poll that changes nothing never repaints the buffer the student is typing in.
+
 
 ### Who watches the class
 `ADMIN_USERNAMES` in `server/.env` is the only way an account becomes an admin, and the role is re-read
@@ -130,7 +150,7 @@ account's own inventory, every project's tree, and the documentation and forum e
 ```bash
 cd app
 flutter pub get
-flutter test                                    # 131 tests
+flutter test                                    # 150 tests
 flutter run -d chrome                           # web
 flutter run -d <phone or emulator>              # Android (needs ANDROID_SDK_ROOT)
 ```

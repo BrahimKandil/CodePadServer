@@ -510,6 +510,16 @@ test('the HTTP API on MongoDB', async (t) => {
     const rearmed = await invite(state.stuToken, 'api_other');
     assert.equal(rearmed.json.note, 'invitation sent again');
 
+    // The bell counts what can still be answered: when the owner deletes the file
+    // behind an invitation, the row stays listed but stops asking for attention.
+    assert.equal((await http('PUT', `/api/projects/${state.shareProject}`, {
+      token: state.stuToken, body: { name: 'shared-tree', files: [], folders: [] },
+    })).status, 200);
+    const staleInbox = (await http('GET', '/api/shares/inbox', { token: state.otherToken })).json;
+    assert.equal(staleInbox.items.find((i) => i.id === rearmed.json.id).available, false,
+      'the lost file is still announced');
+    assert.equal(staleInbox.unread, 0, 'but an answerable no more is not a notification');
+
     // Deleting the project must not leave a dead id in either collection.
     assert.equal((await http('DELETE', `/api/projects/${state.shareProject}`, { token: state.stuToken })).json.deleted,
       state.shareProject);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'core/app_theme.dart';
 import 'core/server_settings.dart';
 import 'core/state.dart';
+import 'core/shares.dart';
 import 'core/tab_clock.dart';
 import 'modules/users/users_screen.dart';
 import 'modules/editor/editor_screen.dart';
@@ -18,6 +19,9 @@ Future<void> main() async {
   // the tabs make their first request.
   await ServerSettings.restore();
   await restoreSession();
+  // The invitation inbox is shared by the Editor's bell and its tree, so it is
+  // started once here, with a session already in place to authenticate with.
+  shares.start();
   runApp(const CodePadApp());
 }
 

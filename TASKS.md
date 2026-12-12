@@ -65,8 +65,8 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 117 Dart tests with a stubbed transport + 42 `node --test` server tests
-      (the sandbox gate) + manual curl of every endpoint; an automated end-to-end pass against a live
+- [~] I-03 Tests front↔back: 150 Dart tests with a stubbed transport + 69 `node --test` server assertions
+      (6 files) + manual curl of every endpoint; an automated end-to-end pass against a live
       server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
       typing latency, and the caret landing a character or two off (the input layer inherited a
@@ -132,7 +132,7 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 10 — Demandes du 12 décembre (partage, admin, git, assistant)
 Delivered in two announced phases, so a broken share cannot block the demo:
 **1 = P-01..P-04 (partage + admin), 2 = P-05..P-07 (git + assistant).**
-- [~] P-01 Share a **file**, not a project, as a reader. `server/src/routes/shares.js`: `POST /api/shares`
+- [x] P-01 Share a **file**, not a project, as a reader. `server/src/routes/shares.js`: `POST /api/shares`
       invites by username **or** email (matched case-insensitively, no mail is ever sent, an unknown
       account is a 404), `GET /api/shares/inbox` is the bell (the unanswered invitation *is* the
       notification), `POST /api/shares/:id/answer` accepts or declines, `DELETE /api/shares/:id` revokes,
@@ -140,10 +140,26 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       `GET /api/shares/file` opens the file with `role` = `owner` | `reader`. A stranger gets a 404, never
       a 403, so the endpoint cannot be used to discover which projects exist. `projects.js` cascades the
       two new collections on delete; `GET /api/auth/lookup` feeds the picker with masked addresses
-      (`ap…in@…tn`) and at most 8 rows. 13 `node --test` cases. Front not wired yet (16)
-- [ ] P-02 Front of the share: the button in the editor's top bar, the invite popup with the name/mail
-      search, the bell with its badge, and accepted files imported **read-only** with a comments panel
-      (reader writes the note, owner reads it). Sheet on a phone, side panel on a window (16)
+      (`ap…in@…tn`) and at most 8 rows. 13 `node --test` cases. The badge rule was settled on the server:
+      `unread` counts the invitations that can still be **answered**, so a file the owner deleted after
+      inviting stops lighting the bell instead of waiting forever (16)
+- [x] P-02 Front of the share, done 2026-12-12. `lib/core/shares.dart` holds the inbox (one `ChangeNotifier`,
+      a 60 s poll that only runs while a token exists) because the Editor reads it from two places and
+      modules may not import each other; `lib/modules/editor/share_sheet.dart` is the whole UI: the share
+      icon in the editor's top bar saves the buffer and pushes the project **before** opening the picker —
+      so the sheet can print "readers open the copy that is on the account now" and mean it — the
+      name/mail field suggesting accounts as the keystrokes land (debounced 300 ms, stale answers
+      discarded, already-invited names dropped from the list), the list of readers with the count of notes
+      each left and a revoke, the bell with its badge and Accept / Decline on each row, and the shared
+      file itself: code + note threads, a line tap anchoring the next note, the owner's roster of readers,
+      and thread controls that only appear where the server would accept them (author or owner closes,
+      author, owner or admin deletes). An accepted file lands in the drawer under *Shared with me* as a
+      **permission, not a copy**: never inserted into `_files`, so a reader cannot edit it or push it into
+      their own account project. Adaptive: bottom sheet under 600 dp, centred dialog above it, code and
+      notes side by side on a wide reader and a Code/Notes switch on a phone; the editor rebuilds its
+      drawer from a signature of the unread count and the readable paths, so a poll that changes nothing
+      cannot repaint the buffer being typed in. 19 new Dart tests (`app/test/shares_test.dart`), suite at
+      150 (16)
 - [x] P-03 Admin, server side (`R-04`), done 2026-12-12: `/api/admin/overview` (every total from
       `$group`/`countDocuments`, never a loop), `/api/admin/projects[/:id]` (any tree, with its readers and
       comments, plus admin delete that cascades the shares), `/api/admin/users/:id` (what one account

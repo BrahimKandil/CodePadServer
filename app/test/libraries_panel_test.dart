@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:codepad/core/api_client.dart';
 import 'package:codepad/core/state.dart';
 import 'package:codepad/modules/editor/editor_screen.dart';
 import 'package:codepad/modules/editor/libraries_panel.dart';
@@ -14,8 +13,6 @@ import 'package:codepad/modules/editor/project.dart';
 /// test can assert the panel asked for the right language, name and files
 /// instead of trusting that it assembled the body correctly.
 class _FakeLibs {
-  _FakeLibs({this.failWith});
-
   final List<String> calls = [];
   Map<String, dynamic>? installed;
   String? failWith;

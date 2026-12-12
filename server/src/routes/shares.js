@@ -143,7 +143,9 @@ router.get('/inbox', requireAuth, async (req, res) => {
       available: Boolean(file),
     };
   }));
-  res.json({ items, unread: items.filter((i) => i.status === 'invited').length });
+  // An invitation whose file the owner deleted cannot be answered any more, so it
+  // must not keep the badge lit.
+  res.json({ items, unread: items.filter((i) => i.status === 'invited' && i.available).length });
 });
 
 router.post('/:id/answer', requireAuth, async (req, res) => {

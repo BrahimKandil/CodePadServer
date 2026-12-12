@@ -8,12 +8,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/api_client.dart';
 import '../../core/state.dart';
 import '../../core/html_preview.dart';
+import '../../core/shares.dart';
 import 'code_analysis.dart';
 import 'error_checks.dart';
 import 'highlight_field.dart';
 import 'html_assembler.dart';
 import 'libraries_panel.dart';
 import 'project.dart';
+import 'share_sheet.dart';
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key});
@@ -76,11 +78,16 @@ class _EditorScreenState extends State<EditorScreen> {
   Widget? _explorerCache;
   String _explorerSig = '';
 
+  /// Last state of the inbox the editor painted. Kept so the minute-long poll can
+  /// tell a real change from an empty refresh.
+  String _sharesSig = '';
+
   @override
   void initState() {
     super.initState();
     _code.addListener(_onEdit);
     _codeFocus.addListener(_onFocusChange);
+    shares.addListener(_onShares);
     _init();
   }
 
@@ -97,6 +104,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _blurTimer?.cancel();
     _code.removeListener(_onEdit);
     _codeFocus.removeListener(_onFocusChange);
+    shares.removeListener(_onShares);
     _name.dispose();
     _code.dispose();
     _stdin.dispose();
@@ -1023,6 +1031,36 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  /// Somebody answered an invitation, or a new one arrived. Only the bell and the
+  /// shared group of the tree depend on it, so a refresh that changed nothing is
+  /// dropped: the editor must not repaint a buffer because a poll came back empty.
+  void _onShares() {
+    final sig = '${shares.unread}|'
+        '${shares.readable.map((i) => '${i.projectId}:${i.path}').join()}'
+        '|${shares.error ?? ''}';
+    if (sig == _sharesSig || !mounted) return;
+    _sharesSig = sig;
+    setState(() => _explorerSig = '');
+  }
+
+  /// Handing this file to a classmate. A permission is granted against the copy on
+  /// the account, so the buffer is saved and the tree pushed first: the alternative
+  /// is a sheet that invites people to a file the server has never seen.
+  Future<void> _openShare() async {
+    if (api.token == null) {
+      _toast('Sign in in the Users tab first - sharing is between accounts.');
+      return;
+    }
+    if (_dirty && !_save(silent: true)) return;
+    final path = _currentPath;
+    if (path == null) return;
+    await _pushProject();
+    if (!mounted) return;
+    final projectId = _cloudId;
+    if (projectId == null) return;
+    showShareFile(context, projectId: projectId, path: path);
+  }
+
   void _stashError(ProjectFile f, String message, int ms) {
     final result = RunResult(
       output: message,
@@ -1103,6 +1141,9 @@ class _EditorScreenState extends State<EditorScreen> {
       // cached drawer would otherwise keep offering a first save forever.
       _cloudId?.toString() ?? 'none',
       for (final f in _files) '${f.path}:${f.language}:${f.content.length}:${f.lastRun?.ok}',
+      // What was handed over lives outside this device's tree, but it is drawn in
+      // it, so it belongs in the picture the cache keys on.
+      for (final i in shares.readable) 'shared:${i.projectId}:${i.path}',
     ];
     return parts.join('|');
   }
@@ -1142,23 +1183,7 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
             const Divider(height: 1),
-            Expanded(
-              child: nodes.isEmpty
-                  ? const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'No files yet.\nTap + to create one, or import.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      itemCount: nodes.length,
-                      itemBuilder: (ctx, i) => _buildNode(nodes[i]),
-                    ),
-            ),
+            Expanded(child: _treeList(nodes)),
             const Divider(height: 1),
             _cloudSection(),
           ],
@@ -1166,6 +1191,60 @@ class _EditorScreenState extends State<EditorScreen> {
       ),
     );
   }
+
+  /// Your files, then the ones a classmate shared with you. One list, not a
+  /// section per source: a reader file is something to open, exactly like a local
+  /// one - the difference is what happens after it opens, and that is said there.
+  Widget _treeList(List<_Node> nodes) {
+    final shared = shares.readable;
+    if (nodes.isEmpty && shared.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No files yet.\nTap + to create one, or import.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 12),
+      itemCount: nodes.length + (shared.isEmpty ? 0 : 1 + shared.length),
+      itemBuilder: (ctx, i) {
+        if (i < nodes.length) return _buildNode(nodes[i]);
+        if (shared.isEmpty) return const SizedBox.shrink();
+        if (i == nodes.length) return _sharedHeader(shared.length);
+        return _sharedRow(shared[i - nodes.length - 1]);
+      },
+    );
+  }
+
+  Widget _sharedHeader(int count) => Container(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .45),
+        padding: const EdgeInsets.only(left: 8),
+        child: ListTile(
+          dense: true,
+          leading: Icon(Icons.share_outlined,
+              size: 18, color: Theme.of(context).colorScheme.primary),
+          title: Text('Shared with me ($count)',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+        ),
+      );
+
+  /// A shared file is never copied into the local tree: it stays somebody else's
+  /// code, opened read-only, so an edit or a push can not write it into this
+  /// account's project by accident.
+  Widget _sharedRow(Invitation i) => ListTile(
+        dense: true,
+        leading: Icon(_iconFor(i.language), size: 18),
+        title: Text(i.path, overflow: TextOverflow.ellipsis),
+        subtitle: Text('from ${i.owner} · read only'),
+        onTap: () {
+          _scaffoldKey.currentState?.closeDrawer();
+          openSharedFile(context, projectId: i.projectId, path: i.path);
+        },
+      );
 
   /// The root icon for the account half of the hand-off. It is built from the
   /// session rather than from the cached drawer, so signing in or out in the
@@ -1344,6 +1423,22 @@ class _EditorScreenState extends State<EditorScreen> {
             tooltip: 'Files',
             icon: const Icon(Icons.folder_open),
             onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+          ),
+          IconButton(
+            tooltip: 'Share this file with a classmate',
+            icon: const Icon(Icons.ios_share),
+            onPressed: _openShare,
+          ),
+          IconButton(
+            tooltip: shares.unread == 0
+                ? 'Invitations'
+                : '${shares.unread} invitation${shares.unread == 1 ? '' : 's'} waiting',
+            icon: Badge(
+              isLabelVisible: shares.unread > 0,
+              label: Text('${shares.unread}'),
+              child: const Icon(Icons.notifications_none),
+            ),
+            onPressed: () => showShareInbox(context),
           ),
         ],
       ),
