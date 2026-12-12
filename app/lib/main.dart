@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'core/app_theme.dart';
+import 'core/assistant.dart';
 import 'core/server_settings.dart';
 import 'core/state.dart';
 import 'core/shares.dart';
@@ -23,6 +24,10 @@ Future<void> main() async {
   // The invitation inbox is shared by the Editor's bell and its tree, so it is
   // started once here, with a session already in place to authenticate with.
   shares.start();
+  // The floating assistant is painted the moment the Editor exists, so whether this
+  // server has a key at all has to be known before anyone taps it. It never asks
+  // the server for a budget it cannot have: no session, no call.
+  assistant.start();
   runApp(const CodePadApp());
 }
 

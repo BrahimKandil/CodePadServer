@@ -74,10 +74,15 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-  Future<Map<String, dynamic>> get(String path) => _request('get', path);
+  /// A per-call header, for the one credential that is not the session's: the
+  /// GitHub token belongs to a single request and to no stored state at all, so
+  /// it cannot live in this client's `token` field.
+  Future<Map<String, dynamic>> get(String path, {Map<String, String>? headers}) =>
+      _request('get', path, null, headers: headers);
 
-  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) =>
-      _request('post', path, body);
+  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body,
+      Map<String, String>? headers]) =>
+      _request('post', path, body, headers: headers);
 
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) =>
       _request('patch', path, body);
@@ -85,17 +90,18 @@ class ApiClient {
   Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body) =>
       _request('put', path, body);
 
-  Future<Map<String, dynamic>> delete(String path) => _request('delete', path);
+  Future<Map<String, dynamic>> delete(String path) => _request('delete', path, null);
 
   /// A token that expired mid-exercise used to look like the account was gone:
   /// the run failed with 401 and the editor signed the student out. The
   /// session is still valid, so it is renewed and the call is made again.
   Future<Map<String, dynamic>> _request(
-      String method, String path, [Map<String, dynamic>? body]) async {
-    final first = await _send(method, path, body);
+      String method, String path, Map<String, dynamic>? body,
+      {Map<String, String>? headers}) async {
+    final first = await _send(method, path, body, headers);
     if (first.statusCode != 401 || !_hasToken || _isAuthCall(path)) return _decode(first);
     if (!await _renew()) return _decode(first);
-    return _decode(await _send(method, path, body));
+    return _decode(await _send(method, path, body, headers));
   }
 
   bool get _hasToken => token != null && token!.isNotEmpty;
@@ -104,7 +110,7 @@ class ApiClient {
       path == '/api/auth/refresh' || path == '/api/auth/login' || path == '/api/auth/register';
 
   Future<bool> _renew() async {
-    final r = await _send('post', '/api/auth/refresh', null);
+    final r = await _send('post', '/api/auth/refresh', null, null);
     if (r.statusCode < 200 || r.statusCode >= 300) return false;
     final data = jsonDecode(r.body);
     if (data is! Map || data['token'] is! String) return false;
@@ -115,9 +121,10 @@ class ApiClient {
     return true;
   }
 
-  Future<http.Response> _send(String method, String path, Map<String, dynamic>? body) {
+  Future<http.Response> _send(
+      String method, String path, Map<String, dynamic>? body, Map<String, String>? extra) {
     final uri = Uri.parse('$baseUrl$path');
-    final headers = _headers;
+    final headers = {..._headers, ...?extra};
     final encoded = body == null ? null : jsonEncode(body);
     switch (method) {
       case 'get':

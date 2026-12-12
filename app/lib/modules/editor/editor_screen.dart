@@ -11,7 +11,9 @@ import '../../core/state.dart';
 import '../../core/html_preview.dart';
 import '../../core/shares.dart';
 import 'code_analysis.dart';
+import 'assistant_panel.dart';
 import 'error_checks.dart';
+import 'git_sheet.dart';
 import 'highlight_field.dart';
 import 'html_assembler.dart';
 import 'libraries_panel.dart';
@@ -1062,6 +1064,73 @@ class _EditorScreenState extends State<EditorScreen> {
     showShareFile(context, projectId: projectId, path: path);
   }
 
+  /// ---------------------------------------------------------------- github
+  ///
+  /// The tree goes out as it stands on this device, so the buffer is written into
+  /// it first: a push that quietly left the last edits behind would be worse than
+  /// no push at all. Only path and text travel - a run result and the stdin box
+  /// belong to CodePad, not to the repository.
+  Future<void> _openGit() async {
+    if (api.token == null) {
+      _toast('Sign in in the Users tab first - CodePad is what talks to GitHub.');
+      return;
+    }
+    if (_files.isEmpty) {
+      _toast('There is nothing to push yet: this project has no files.');
+      return;
+    }
+    if (_dirty && !_save(silent: true)) return;
+    if (!mounted) return;
+    final imported = await showGitSheet(context, files: _files);
+    if (imported == null || !mounted) return;
+    _mergeImport(imported);
+  }
+
+  /// An import is files arriving in this tree, under the same rules as a local
+  /// one: a path that already exists is replaced by what GitHub holds, because the
+  /// student just asked for that repository.
+  void _mergeImport(GitImport g) {
+    setState(() {
+      for (final f in g.files) {
+        _replaceFile(f);
+        final folder = f.folder;
+        if (folder.isNotEmpty && !_folders.contains(folder)) _folders.add(folder);
+        _collapsed.remove(folder);
+      }
+      _explorerSig = '';
+    });
+    _persist();
+    _loadIntoEditor(g.files.first);
+    _toast('Brought ${g.files.length} file(s) from ${g.repo} · ${g.branch}'
+        '${g.skipped.isEmpty ? '.' : ' · ${g.skipped.length} left out (not code CodePad opens).'}');
+  }
+
+  /// ------------------------------------------------------------ the assistant
+  ///
+  /// An answer only reaches the buffer when its fenced code is asked for, and then
+  /// exactly where the caret stands. After that the file is dirty like any edited
+  /// file: nothing is saved behind the student's back.
+  void _insertFromAssistant(String block) {
+    final value = _code.value;
+    final at = value.selection.isValid
+        ? value.selection.extentOffset.clamp(0, value.text.length)
+        : value.text.length;
+    final before = value.text.substring(0, at);
+    final pad = before.isEmpty || before.endsWith('\n') ? '' : '\n';
+    final text = '$pad$block\n';
+    final next = value.text.replaceRange(at, at, text);
+    setState(() {
+      _code.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: (at + text.length).clamp(0, next.length)),
+      );
+      _popupDismissed = true;
+      _suggestions = const [];
+    });
+    _codeFocus.requestFocus();
+    _runDiagnostics();
+  }
+
   void _stashError(ProjectFile f, String message, int ms) {
     final result = RunResult(
       output: message,
@@ -1431,6 +1500,12 @@ class _EditorScreenState extends State<EditorScreen> {
             onPressed: _openShare,
           ),
           IconButton(
+            key: const Key('gitAction'),
+            tooltip: 'Send this project to GitHub, or bring a repository in',
+            icon: const Icon(Icons.account_tree_outlined),
+            onPressed: _openGit,
+          ),
+          IconButton(
             tooltip: shares.unread == 0
                 ? 'Invitations'
                 : '${shares.unread} invitation${shares.unread == 1 ? '' : 's'} waiting',
@@ -1460,14 +1535,31 @@ class _EditorScreenState extends State<EditorScreen> {
                   ? kOutputHeader
                   : (_outputHeight ?? (_showPreview && _preview != null ? 300.0 : 200.0))
                       .clamp(kMinOutput, tallest);
-              return Column(
+              return Stack(
                 children: [
-                  _toolbar(theme),
-                  Expanded(child: _editor(theme)),
-                  _statusBar(theme),
-                  _problems(theme),
-                  _outputHandle(theme, collapsed: collapsed, current: height, tallest: tallest),
-                  _outputPanel(theme, collapsed: collapsed, height: height),
+                  Positioned.fill(
+                    child: Column(
+                      children: [
+                        _toolbar(theme),
+                        Expanded(child: _editor(theme)),
+                        _statusBar(theme),
+                        _problems(theme),
+                        _outputHandle(theme, collapsed: collapsed, current: height, tallest: tallest),
+                        _outputPanel(theme, collapsed: collapsed, height: height),
+                      ],
+                    ),
+                  ),
+                  // The assistant floats above the work instead of taking a place
+                  // in it: a sixth bar would cost the editor its width on a phone,
+                  // and a fixed corner would cover whatever the student is typing.
+                  Positioned.fill(
+                    child: AssistantButton(
+                      code: () => _code.text,
+                      language: _language,
+                      filename: _currentPath,
+                      onInsert: _insertFromAssistant,
+                    ),
+                  ),
                 ],
               );
             }),

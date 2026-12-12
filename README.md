@@ -17,7 +17,9 @@ codepad/
 - **Editor**: folders + files, syntax colouring, autocomplete, real-time problem markers (brackets,
   unknown names, missing imports), per-file keyboard input (`stdin`), one file handed to a classmate as a
   **reader** with a bell and a note thread, and a copy of the whole tree on the account so a phone can
-  pick up the laptop's work. The console below it is the student's
+  pick up the laptop's work. Two more doors open from its top bar: **GitHub** (push the tree as one commit,
+  or bring a repository in) and a **floating assistant** that reads the file being edited and can put its
+  code block at the caret. The console below it is the student's
   choice: drag the grip to change its height, tap it to fold it away; on a phone it starts folded,
   because an output bar that eats a third of the screen leaves nothing to type in.
 - **Execution**: python, javascript, java, c, cpp through a sandbox, plus multi-file projects bundled
@@ -30,11 +32,13 @@ codepad/
 ```bash
 cd server
 cp .env.example .env        # then set MONGODB_URI, JWT_SECRET and ADMIN_USERNAMES=<your username>
+                            # GEMINI_API_KEY is optional: without it the assistant says so and nothing
+                            # else in the app changes
 npm install
 npm start                   # http://localhost:3000
 ```
 Smoke test: `curl http://localhost:3000/health`.
-Server tests: `npm test` (Node's own runner, 7 files / 105 named cases). It needs the cluster
+Server tests: `npm test` (Node's own runner, 7 test files / 112 named cases). It needs the cluster
 reachable: the server has no local database any more, so neither do its tests. The two suites that
 write use their own databases (`codepad_test`, `codepad_api_test`) and clear themselves.
 Demo content for the Forum tab: `npm run seed:demo` adds 8 threads with replies and votes under four
@@ -168,12 +172,55 @@ rather than editing its own numbers, because a monitor a teacher cannot quote is
 A student who reaches the tab anyway — demoted while the app was open — sees the server's own refusal,
 not an empty dashboard.
 
+### Out to GitHub, and back
+The tree icon in the editor's top bar opens one panel that both leaves and arrives.
+
+**Push** sends what is on screen, not what was last saved: the buffer is written first, then every file
+goes out as a path and its text — no `language`, no `stdin`, no account id, because the repository belongs
+to the student and not to CodePad. It becomes **one commit for the whole tree**, built on the branch tip
+and patched with `force: false`, so a branch that moved underneath the push is refused with a message that
+says *import the branch, or push again* rather than quietly burying a teammate's work.
+
+**Import** reads a branch once and answers with a tree plus a list of what was left out and why (an image,
+a 4 MB vendor file, a format the editor cannot open). It does not create a project: the Editor takes the
+files through its own validation, so an import collides with existing work the same way a save does.
+
+There is **no git binary and no repository on the server**, and CodePad stores no GitHub token: the panel
+keeps it in one in-memory field for the length of the session, checks its shape before accepting the paste,
+sends it in an `x-github-token` header on that single request, and drops it the moment the account signs
+out. Because it never rides in a URL, it never reaches an access log, a browser history or an error
+message either — and the server refuses to follow a redirect rather than keep sending a credential to
+wherever it points. A personal token only needs the `repo` scope; a fine-grained one needs Contents: Read
+(and Write to push).
+
+### The floating assistant
+`GEMINI_API_KEY` in `server/.env` turns a 52 px button on the editor into a question box about the file
+being edited, with four intents — Explain, Fix it, Hint, Ask — because a learner who is offered a blank
+field asks for the answer, and one who is offered a hint gets the next step.
+
+The app never speaks to Google. It reads `GET /api/ai/status` before it lets anyone type, so a server
+without a key says so once, in one place, instead of failing on the first question; a question then goes to
+CodePad, which builds the prompt and holds the key. The budget (`AI_MAX_PER_HOUR`, 15) is the server's, and
+when it runs out the sheet says so in a sentence and re-reads the count, so the badge on the button cannot
+disagree with what was just refused.
+
+Two rules keep it a study tool rather than a rewrite machine:
+
+- **only a fenced code block can enter the buffer**, and it lands at the caret. Prose pasted into a file
+  produces something that no longer compiles, and the assistant never touches the disk: the buffer is left
+  dirty, so the student sees exactly what arrived and saves it themselves.
+- **nothing of the conversation is stored anywhere on the phone** — not in preferences, not in the project.
+  A server-side row records that a turn happened and how long the two texts were, never their content, since
+  the code is already on the account.
+
+The button is draggable and remembers its place, because the editor is the one screen where the space
+matters: any fixed corner covers a line of code, the problem strip or the run button.
 
 ## Run the frontend
 ```bash
 cd app
 flutter pub get
-flutter test                                    # 164 tests
+flutter test                                    # 186 tests
 flutter run -d chrome                           # web
 flutter run -d <phone or emulator>              # Android (needs ANDROID_SDK_ROOT)
 ```
@@ -234,6 +281,9 @@ Windows desktop builds need Visual Studio, which is not installed here — use w
 | Documentation | ✅ | ✅ `/api/docs` | Rim |
 | Forum | ✅ | ✅ `/api/forum` | Oumaima |
 | Admin (cross-module, role-gated) | ✅ app tab + `/admin` page | ✅ `/api/admin` | Toi |
+| Sharing (an Editor surface, a route of its own) | ✅ share sheet + bell + reader view | ✅ `/api/shares` | Toi |
+| Git (an Editor surface, no table) | ✅ panel in `lib/core/git.dart` | ✅ `/api/git` | Toi |
+| Assistant (an Editor surface, no key on the app) | ✅ floating button + sheet | ✅ `/api/ai` | Toi |
 
 ## Rules
 - No cross-module imports; talk through `lib/core` or the API by id only.
@@ -250,3 +300,9 @@ Windows desktop builds need Visual Studio, which is not installed here — use w
 - `!install <package>` works for pure-Python wheels and CommonJS npm packages, and for your own
   `.java` / `.h` files. `underscore`-style ES-module-only packages and anything bigger than the
   character budget are not reachable, and the panel says so before wasting the run.
+- The assistant and the Git panel are proven against **scripted** answers, not a live account: no
+  `GEMINI_API_KEY` has been created for this project yet, and no push has ever landed on GitHub from this
+  app. What the tests pin down is what leaves the phone — one header, one commit, the exact buffer — and
+  what may be written back into it.
+- None of this batch has been seen on a phone screen. The web build is rebuilt at the end of the phase, and
+  the editor's layout on a 400 dp device (floating button over the problem strip) still needs a look.

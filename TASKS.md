@@ -65,8 +65,9 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 164 Dart tests with a stubbed transport + 105 named `node --test` cases
-      (7 files: the git ones against a scripted GitHub, the assistant ones against a scripted Gemini) +
+- [~] I-03 Tests front↔back: 186 Dart tests with a stubbed transport (17 files) + 112 named
+      `node --test` cases (7 test files: the git ones against a scripted GitHub, the assistant ones
+      against a scripted Gemini) +
       manual curl of every endpoint; an automated end-to-end pass against a live
       server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
@@ -132,7 +133,7 @@ Everything below is marked against what actually works today, not against what w
 
 ## Phase 10 — Demandes du 12 décembre (partage, admin, git, assistant)
 Delivered in two announced phases, so a broken share cannot block the demo:
-**1 = P-01..P-04 (partage + admin), 2 = P-05..P-07 (git + assistant).**
+**1 = P-01..P-04 (partage + admin), 2 = P-05..P-08 (git + assistant).**
 - [x] P-01 Share a **file**, not a project, as a reader. `server/src/routes/shares.js`: `POST /api/shares`
       invites by username **or** email (matched case-insensitively, no mail is ever sent, an unknown
       account is a 404), `GET /api/shares/inbox` is the bell (the unanswered invitation *is* the
@@ -240,7 +241,45 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       older than a day are pruned on the way in, not by a job nobody starts on a laptop. 14 named cases in
       `server/test/ai.test.js` against a scripted Gemini (no key, no network) + 1 route case in
       `api.test.js` for the door and the meter (12)
-- [ ] P-07 Assistant, front side: a draggable floating button that opens a sheet on the current file and
-      can put the answer into the buffer; the adaptive rules of `editor_screen.dart` apply (10)
+- [x] P-07 Assistant, front side, done 2026-12-12: `lib/core/assistant.dart` is the whole conversation
+      (one in-memory `ChangeNotifier`: `status` read before anyone may type, one `ask`, a `spend()` that
+      takes the remaining budget from the answer instead of a second round trip, and a 429 that re-reads
+      `status` so the badge cannot disagree with the sheet). **Nothing of an exchange is written to disk** -
+      not to `shared_preferences`, not to the project: a phone left unlocked in a classroom must not hand
+      the next student somebody else's question. `lib/modules/editor/assistant_panel.dart` is the surface:
+      a 52 px floating button the student **drags** anywhere in the editor and that remembers its place in
+      a layout preference (`codepad.assistant.pos.v1`), clamped so it can never be pushed off screen and
+      out of reach, because a fixed corner covers the line being typed, the problem strip or the run
+      button. Its tooltip carries the hour's count, and the sheet opens on the file being edited: four
+      intents (Explain / Fix it / Hint / Ask) instead of a blank box, the answer with Copy and *Insert the
+      code*, and a refusal shown as one. Two decisions matter there: only a **fenced block** can be
+      inserted (`extractCode` - prose pasted into a buffer produces a file that no longer compiles, while a
+      block cut off by the token limit is still the code that was asked for), and the insert lands **at the
+      caret** through the Editor's own `_insertFromAssistant`, leaving the buffer dirty - the assistant
+      never saves behind the student's back, and never rewrites a file it was only asked about.
+      `Assistant.start()` attaches the session listener from `main`, not from the constructor, so a test
+      that only asks leaves no `Timer.periodic` behind. 13 Dart cases in
+      `app/test/git_assistant_test.dart` (4 for `extractCode`, 9 for the button and its sheet) (10)
+- [x] P-08 Git, front side, done 2026-12-12: `lib/core/git.dart` holds the credential and the four calls.
+      `GitCredential` keeps the token in **one field of one in-memory object**, shape-checked
+      (`^[A-Za-z0-9_.-]{1,255}$`) before it is accepted so a paste of a whole `https://github.com/...` page
+      is refused on the spot, sent as `x-github-token` on that single request, and dropped the moment the
+      session clears - so signing out takes it with it. It lives in `lib/core` because the Editor owns the
+      UI and modules may not import each other, and the plumbing is shared with nothing else.
+      `lib/modules/editor/git_sheet.dart` is the panel: token field, repository (typed, or picked from
+      `GET /api/git/repos`, which marks what the token may actually write to), branch, optional subfolder,
+      commit message, then *Push* and *Import*. The push saves the buffer first and sends the tree the
+      student is looking at, each file as path + text only - no `language`, no `stdin`, no account id,
+      because the repository is the student's, not CodePad's. A **409 is shown as a refusal, not retried**
+      ("CodePad will not bury their work. Import the branch, or push again."), matching what the server
+      promises. An import arrives as a result object rather than a mutation: the Editor replaces its own
+      files, rebuilds the drawer, opens the first file, and says how many paths were left out and why.
+      Adaptive like the share sheet - bottom sheet under 600 dp, centred window above. `presentPanel` /
+      `panelHeader` were extracted into `lib/core/present.dart` from `share_sheet.dart` so the two sheets
+      cannot drift apart. Found on the way and fixed: the new top-bar button reused
+      `Icons.cloud_upload_outlined`, which is already *Save to account* - two identical icons meaning
+      different things, and a `cloud_sync` test whose tap had become ambiguous; Git got
+      `Icons.account_tree_outlined`. 12 Dart cases, including that the token never appears in a URL and
+      that the text pushed is exactly the text on screen (12)
 
 

@@ -1,44 +1,15 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/code_font.dart';
+import '../../core/present.dart';
 import '../../core/shares.dart';
 import '../../core/state.dart';
 
 /// ---------------------------------------------------------------- entry points
 ///
 /// A bottom sheet on the phone, a centered window on a desktop, and one body for
-/// both: the learner who shares from a laptop and the one who accepts on a phone
-/// must read the same sentences. 600 is the app's only breakpoint elsewhere too.
-Future<T?> _present<T>(BuildContext context, Widget Function(BuildContext) build) {
-  final size = MediaQuery.sizeOf(context);
-  if (size.width < 600) {
-    return showModalBottomSheet<T>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => SizedBox(
-        // A modal sheet already lifts itself above the keyboard, so the invite
-        // box can be typed into on a phone without the sheet growing a second
-        // layout of its own.
-        height: size.height * .82,
-        child: build(context),
-      ),
-    );
-  }
-  return showDialog<T>(
-    context: context,
-    builder: (_) => Dialog(
-      insetPadding: const EdgeInsets.all(24),
-      child: SizedBox(
-        width: math.min(760, size.width - 96),
-        height: size.height * .8,
-        child: build(context),
-      ),
-    ),
-  );
-}
+/// both: the sharing panel and the inbox are the same widget drawn two ways.
 
 /// The owner's half of a file: who may read it, and the box that adds somebody.
 ///
@@ -51,12 +22,12 @@ Future<void> showShareFile(
   required int projectId,
   required String path,
 }) =>
-    _present(context, (_) =>
+    presentPanel(context, (_) =>
         _SharePanel(projectId: projectId, path: path));
 
 /// The bell: invitations waiting on an answer, then the files already readable.
 Future<void> showShareInbox(BuildContext context) =>
-    _present(context, (ctx) => const _InboxPanel());
+    presentPanel(context, (ctx) => const _InboxPanel());
 
 /// Opening one shared file. A page rather than a sheet: the reader came to read
 /// code, and a note box parked on 82 % of a phone screen leaves too few lines to

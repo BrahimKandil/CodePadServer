@@ -197,13 +197,15 @@ delete the caller. Note what it cannot undo: a token already signed by that acco
 `requireAuth` until it expires - stateless JWTs cannot be recalled one at a time, which is why
 `JWT_SECRET` rotation is the documented kill switch for a whole deployment.
 
-## Git — one file at a time with GitHub — owner: Toi
+## Git — the GitHub API, not a git binary — owner: Toi
 There is no git binary and no repository on the server: the backend speaks the GitHub REST API, which
 is why the same code works from a browser tab and from a phone. **A GitHub token is not a CodePad
 token.** It travels in its own header, `x-github-token`, for the duration of one request, and it is the
 one credential in this project that the server never keeps: no collection holds it, no response repeats
 it, it is never part of a URL (so it cannot reach an access log or a driver error), and it is never
-inside the Flutter bundle.
+inside the Flutter bundle. On the app side it is one field of one in-memory object (`app/lib/core/git.dart`):
+checked against the same shape the server would accept before it is sent, reused for no other request, and
+gone the moment the session is.
 
 | Method | Path | Auth | Body | Success |
 |---|---|---|---|---|
@@ -254,6 +256,7 @@ the model name come from `server/.env`, so the whole surface is three routes abo
 `status` is the call the button makes before it lets anyone type: a server with no `GEMINI_API_KEY` answers
 `enabled:false` once, in one place, instead of failing on the first question. `models` exists because
 otherwise "which name goes in `GEMINI_MODEL`" is a guess and a wrong guess is a 502 a student cannot fix.
+No screen calls it yet: it is there for whoever writes that line in `.env`.
 The key travels in the `x-goog-api-key` **header** and never in a query string — a URL is what a log line
 prints — and only `generativelanguage.googleapis.com` is ever dialed, on two fixed paths, with a redirect
 refused rather than followed.
