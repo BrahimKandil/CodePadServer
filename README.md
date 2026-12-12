@@ -78,9 +78,11 @@ all — a push carries its own tree in the request and the credential arrives in
 request, so there is nothing for the server to keep.
 
 `npm run db:export` reads the old SQLite file and writes `server/data/backup-<date>.json`;
-`npm run db:import` replays that file into the cluster. It is how this data got into Atlas, and the
-undo is just as plain: the SQLite file was never deleted, so restoring the previous commit puts the
-app back on it. Nothing dumps Atlas yet (the M0 dashboard has an export button for that).
+`npm run db:import` replays that file into the cluster. It is how this data got into Atlas. For the data
+as it lives **now**, `npm run db:atlas -- <file.json>` dumps all fourteen collections verbatim and
+`npm run db:atlas -- --restore <file.json> --force` puts them back - the two formats are not
+interchangeable, and the tool says so instead of emptying collections on a wrong file. Keep such a dump off
+a shared drive: it holds bcrypt hashes, and this folder is inside OneDrive.
 `mongodb@5.9.2` is pinned on purpose: newer driver lines declare Node >= 20 and crash at import
 on this machine's Node 18.
 
