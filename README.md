@@ -2,6 +2,8 @@
 
 Code editor + learning app. **Front:** Flutter (web + Android). **Back:** Node + Express + MongoDB Atlas.
 5 standalone modules (Users, Editor, Execution, Documentation, Forum); each owns its screens + API routes + collections.
+The Admin surface is a 6th screen set with routes of its own (`/api/admin`) and **no collection**: it reads
+the other modules through their totals and ids, never through their code.
 
 ```
 codepad/
@@ -140,17 +142,33 @@ so a poll that changes nothing never repaints the buffer the student is typing i
 ### Who watches the class
 `ADMIN_USERNAMES` in `server/.env` is the only way an account becomes an admin, and the role is re-read
 from the database on every admin call — demoting someone takes their powers back on the next request
-instead of on the next week. Two surfaces use it: the in-app Admin tab (hidden for a student) and the
-page the backend serves at **`http://<server>:3000/admin`**, which needs no Flutter build and calls the
-same origin it was served from, so it survives a change of IP. It shows the totals (accounts, projects,
-files, runs and failures, quiz tries, invitations waiting, live library leases, sandbox queue), any
-account's own inventory, every project's tree, and the documentation and forum editor.
+instead of on the next week. Two surfaces use it, deliberately split:
+
+- **the in-app Admin tab** (`app/lib/modules/admin/`) appears as a sixth destination **only when the
+  signed-in session says `role: 'admin'`**, and it is appended last so the other five tabs keep their
+  index — which matters because a tab's index is how it hears the reload pulse. The nav bar listens to
+  the same session the modules do, so signing in as an admin adds the tab without a restart, and signing
+  out takes it away instead of stranding the screen on a destination that no longer exists. On a phone six
+  labels do not fit, so only the selected one is written out.
+- **`http://<server>:3000/admin`**, a page the backend serves itself: no build, no baked address, and
+  room for the things a phone screen has no business doing — writing a lesson, editing a forum post.
+
+What only the tab can do is be there when the teacher has no laptop: the totals (accounts, projects,
+files, runs and failures, quiz tries, invitations waiting, live library leases, sandbox queue), the latest
+runs with who ran them and whether they failed, every account and **every project in the class** (not the
+caller's own), an account's whole inventory with a temporary-password reset and a deletion that names
+every project and post it will take, and any student's file tree with its text, its readers and its
+notes. Both destructive actions ask for confirmation first, and the page reloads from the server after one
+rather than editing its own numbers, because a monitor a teacher cannot quote is worse than no monitor.
+A student who reaches the tab anyway — demoted while the app was open — sees the server's own refusal,
+not an empty dashboard.
+
 
 ## Run the frontend
 ```bash
 cd app
 flutter pub get
-flutter test                                    # 150 tests
+flutter test                                    # 164 tests
 flutter run -d chrome                           # web
 flutter run -d <phone or emulator>              # Android (needs ANDROID_SDK_ROOT)
 ```
@@ -210,6 +228,7 @@ Windows desktop builds need Visual Studio, which is not installed here — use w
 | Execution | ✅ | ✅ `/api/exec` | Toi |
 | Documentation | ✅ | ✅ `/api/docs` | Rim |
 | Forum | ✅ | ✅ `/api/forum` | Oumaima |
+| Admin (cross-module, role-gated) | ✅ app tab + `/admin` page | ✅ `/api/admin` | Toi |
 
 ## Rules
 - No cross-module imports; talk through `lib/core` or the API by id only.

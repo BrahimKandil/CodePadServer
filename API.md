@@ -14,7 +14,7 @@ Status key: ✅ implemented.
 | GET | `/api/auth/me` | Bearer | – | 200 `{user}` |
 | POST | `/api/auth/refresh` | Bearer | – | 200 `{token,user}` |
 | PATCH | `/api/auth/me` | Bearer | `{username?,email?}` | 200 `{token,user}` (new token: role may change) |
-| POST | `/api/auth/password` | Bearer | `{current,password}` | 200 `{ok:true}` |
+| POST | `/api/auth/password` | Bearer | `{current,next}` | 200 `{ok:true}` |
 | GET | `/api/auth/lookup` | Bearer | `?q=<2+ chars>` | 200 `{items:[{id,username,hint}]}` (≤ 8, `hint` is the masked address) |
 | GET | `/api/auth/users` | admin | – | 200 `{items:[{id,username,email,role,runs,quizzes}]}` |
 | PATCH | `/api/auth/users/:id/role` | admin | `{role}` | 200 `{user}` |

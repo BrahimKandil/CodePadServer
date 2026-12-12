@@ -65,7 +65,7 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 150 Dart tests with a stubbed transport + 69 `node --test` server assertions
+- [~] I-03 Tests front↔back: 164 Dart tests with a stubbed transport + 69 `node --test` server assertions
       (6 files) + manual curl of every endpoint; an automated end-to-end pass against a live
       server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
@@ -119,10 +119,10 @@ Everything below is marked against what actually works today, not against what w
       rejected Mongo query used to end the process (a guard in `src/app.js` forwards it to `next`), and
       `node:test` never runs a top-level `after`, so a suite that opens the pool hangs (each file now
       wraps its cases in one parent test using `t.after`). (24)
-- [ ] R-04 Admin who monitors and edits everything — both surfaces agreed: an in-app Admin tab visible
-      only when `role == admin`, and a page served by the backend at `/admin`. Server already has the
-      role check and `PATCH /api/auth/users/:id/role`; what is missing is read/write of other users'
-      docs, threads and projects (16)
+- [x] R-04 Admin who monitors and edits everything — delivered as both agreed surfaces: see `P-03`
+      (server + the `/admin` page) and `P-04` (the in-app tab, only built when `role == admin`).
+      Read/write of other users' docs, threads and projects lives on the page; the tab monitors and
+      can reset a password or delete an account/project. (16)
 - [ ] R-05 numpy for real: Pyodide inside the web build (decided 2026-12-05). Web only, ~35 MB on first
       load, and it also lifts the 2-run sandbox ceiling for Python/JS. Android keeps Judge0 (20)
 - [ ] R-06 Git tab (6th destination) over the GitHub REST API with a per-account token: push the
@@ -174,8 +174,20 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       (8 `node --test` cases). The page itself opens in a browser with an empty console; what has **not**
       been seen on screen is a dashboard full of rows, because nobody is an admin yet - it needs
       `ADMIN_USERNAMES=` in `server/.env` (16)
-- [ ] P-04 Admin, front side (`R-04`): a 6th destination that only appears when `session.role == 'admin'`,
-      the nav list becoming computed so the `IndexedStack` index still matches the destination index (10)
+- [x] P-04 Admin, front side (`R-04`), done 2026-12-12: `app/lib/modules/admin/admin_screen.dart` is a
+      **6th destination that only exists when the session says `role: 'admin'`**. The nav list is computed
+      and admin is appended last, so `IndexedStack` index == destination index == the number each screen
+      listens for on `tabClock` — the five tabs the module owners already had keep their positions, and a
+      student's bar is unchanged. The shell listens to the same session the modules do: signing in as an
+      admin adds the tab, signing out removes it and the selected index is clamped instead of pointing at
+      a destination that vanished. Six labels do not fit 400 dp, so a crowded bar shows only the selected
+      one. What the tab is for: the totals and the sandbox queue, the latest runs with who ran them, every
+      account and **every project of the class** (not the caller's own), an account's inventory with a
+      temporary-password reset and a delete that lists what it takes, and any student's file tree with its
+      text folded behind a tap, its readers and its notes. Both writes confirm first, and the page reloads
+      from the server afterwards rather than editing its own numbers. `kCodeFontFamily` moved to
+      `lib/core/code_font.dart`, because the Editor paints code and this screen reads it and modules may
+      not import each other. 14 Dart tests (`app/test/admin_tab_test.dart`), suite 164 (10)
 - [ ] P-05 Git, server side: `/api/git/*` over the GitHub REST API — list the account's repos, import a
       public repo as a project, push a project tree as one commit. The token travels in a request header
       only: never stored in Atlas, never logged, host pinned to `api.github.com` (20)

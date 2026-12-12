@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/code_font.dart';
 import '../../core/state.dart';
-import 'highlight_field.dart';
 import 'project.dart';
 
 /// Languages the Libraries panel can install for. html and css render on the

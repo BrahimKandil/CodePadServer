@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/code_font.dart';
 import '../../core/shares.dart';
 import '../../core/state.dart';
-import 'highlight_field.dart';
 
 /// ---------------------------------------------------------------- entry points
 ///

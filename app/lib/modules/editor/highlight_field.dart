@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/code_font.dart';
 import 'code_highlighter.dart';
 
 enum CompleteKind { word, path }
@@ -79,12 +80,6 @@ class CaretInfo {
 
 const double kCodePadding = 14;
 const Color kCodeForeground = Color(0xFFE6EDF3);
-
-/// The one face both editor layers use. Bundled rather than 'monospace'
-/// because the platform maps that generic name per script: a browser can hand
-/// the coloured overlay and the transparent input different real fonts, and
-/// the caret then stops sitting on the glyph it is next to.
-const String kCodeFontFamily = 'CodePad Mono';
 
 /// TextField that paints its own coloured text underneath: the input layer is
 /// transparent, the layer behind it is the same text run through the
