@@ -133,7 +133,7 @@ Everything below is marked against what actually works today, not against what w
 
 ## Phase 10 — Demandes du 12 décembre (partage, admin, git, assistant)
 Delivered in two announced phases, so a broken share cannot block the demo:
-**1 = P-01..P-04 (partage + admin), 2 = P-05..P-08 (git + assistant).**
+**1 = P-01..P-04 (partage + admin), 2 = P-05..P-10 (git + assistant, then the rebuild).**
 - [x] P-01 Share a **file**, not a project, as a reader. `server/src/routes/shares.js`: `POST /api/shares`
       invites by username **or** email (matched case-insensitively, no mail is ever sent, an unknown
       account is a 404), `GET /api/shares/inbox` is the bell (the unanswered invitation *is* the
@@ -292,5 +292,14 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       is now `gemini-flash-lite-latest` (0.8-0.9 s here, and it caught the off-by-one in a bubble sort
       unprompted) with `AI_FETCH_TIMEOUT_MS` at 60 s so a heavier alias stays selectable. The refused turn is
       still charged, which is the documented rule: it reached Google and cost the key (10)
+- [x] P-10 Final pass on the whole suite and the artifacts, 2026-12-12: `flutter analyze` 0 errors (5
+      pre-existing infos), **186 Dart tests** and **112 named `node --test` cases** green, then the web bundle
+      and both APKs rebuilt with `--dart-define=API_BASE=http://192.168.100.251:3000` — the lease had moved
+      again (`.46 → .10 → .232 → .251`), which is the reason the address was verified **inside each produced
+      file** rather than trusted from the build log: once in `main.dart.js`, once in `kernel_blob.bin`
+      (alongside three compile-time-fallback `10.0.2.2`s that lose to the define), once in `libapp.so` and no
+      emulator address at all, because release AOT drops the dead branch. The bundle is served on
+      `http://127.0.0.1:8099` (or the PC's LAN address on 8099) so a phone can open the same artifact the PC is
+      running. Still not checked on a device (2)
 
 

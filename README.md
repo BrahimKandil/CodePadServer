@@ -227,6 +227,10 @@ flutter test                                    # 186 tests
 flutter run -d chrome                           # web
 flutter run -d <phone or emulator>              # Android (needs ANDROID_SDK_ROOT)
 ```
+Both APKs and the web bundle are built with `--dart-define=API_BASE=http://<PC-LAN-IP>:3000`, and the
+address is then **read back out of the produced file** (`kernel_blob.bin` for the debug APK,
+`libapp.so` for the release one, `main.dart.js` for web) - a build that exits 0 does not prove the
+define reached it.
 
 ### A tab that stays fresh, and the two hand-off icons
 The nav bar keeps every screen mounted, so Forum, Docs and Run now re-read the server
@@ -244,8 +248,11 @@ sync says so instead of failing on a server error.
 
 ### Which backend the app talks to
 The address is chosen **on the device**, so a new Wi-Fi or a new DHCP lease no longer means a new
-build: **Users tab → the server icon → type `192.168.100.10:3000` → Test → Use this address**. It is
+build: **Users tab → the server icon → type `192.168.100.251:3000` → Test → Use this address**. It is
 remembered, applied to all five modules at once, and `Back to the built-in address` reverses it.
+(That number is an example, and it will be wrong by the time you read it: this PC's lease has moved
+four times - `.46`, `.10`, `.232`, `.251` - which is exactly why the screen exists. Re-read it with
+`Get-NetIPAddress -AddressFamily IPv4`, ignoring the `VMnet`/`vEthernet` adapters.)
 
 The built-in address, used only when nobody typed one, can still be set at build time:
 ```bash
