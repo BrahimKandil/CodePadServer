@@ -32,13 +32,14 @@ async function clear() {
   await Promise.all(COLLECTIONS.filter((n) => n !== 'counters').map((n) => col(n).deleteMany({})));
 }
 
-async function http(method, path, { token, body, timeoutMs = 60_000 } = {}) {
+async function http(method, path, { token, body, timeoutMs = 60_000, headers = {} } = {}) {
   const res = await fetch(base + path, {
     method,
     signal: AbortSignal.timeout(timeoutMs),
     headers: {
       'content-type': 'application/json',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch((e) => (e?.name === 'TimeoutError' ? null : Promise.reject(e)));
@@ -730,6 +731,35 @@ test('the HTTP API on MongoDB', async (t) => {
     assert.equal((await http('POST', '/api/auth/login', {
       body: { username: 'api_other', password: 'secret123' },
     })).status, 401);
+  });
+
+  // The git routes hold no collection and never dial github in this suite, so what
+  // is checked here is the door: who may ask, and what an answer may contain. The
+  // requests that would reach github live in `git.test.js`, against a fake one.
+  await t.test('the git routes are mounted behind their own credential', async () => {
+    const before = await col('projects').countDocuments({ owner_id: state.stuId });
+    assert.equal((await http('GET', '/api/git/repos')).status, 401);
+    assert.equal((await http('GET', '/api/git/repos', { token: state.stuToken })).status, 400,
+      'a CodePad session is not a github token');
+
+    const bad = await http('POST', '/api/git/push', {
+      token: state.stuToken,
+      headers: { 'x-github-token': 'ghp_notreallyatoken' },
+      body: { repo: 'not a repo', files: [{ path: 'a.py', content: 'x' }] },
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error, 'give a repository as owner/name');
+    assert.ok(!JSON.stringify(bad.json).includes('ghp_notreallyatoken'),
+      'an answer must never hand the caller their own credential back');
+
+    // The git surface owns no table, so a refused call cannot have written to one:
+    // the caller's rows are untouched and the account holds no copy of the token.
+    const { COLLECTIONS } = await import('../src/db.js');
+    assert.ok(COLLECTIONS.every((n) => !n.startsWith('git')), COLLECTIONS.join(','));
+    assert.equal(await col('projects').countDocuments({ owner_id: state.stuId }), before,
+      'a push that was refused locally changed nothing on the account');
+    assert.ok(!JSON.stringify(await col('users').findOne({ _id: state.stuId })).includes('ghp_notreallyatoken'),
+      'the token is not kept on the account that used it');
   });
 
   await t.test('an unknown path is the same JSON 404 as before', async () => {

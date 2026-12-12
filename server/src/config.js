@@ -45,6 +45,24 @@ export const config = {
     // Python to run pip with, and the sandbox cannot download anything itself.
     hosts: ['pypi.org', 'files.pythonhosted.org', 'registry.npmjs.org'],
   },
+  // The Git tab borrows a student's own GitHub token for one request and forgets
+  // it. These numbers bound what a single push or import may carry, because the
+  // GitHub tree API refuses a request it has to cut short and a refused push is
+  // something the student has to shrink on their side, not after.
+  git: {
+    // The only host the git client may ever dial. A repository name is validated
+    // before it reaches a URL, so no token can be steered elsewhere.
+    host: 'api.github.com',
+    fetchTimeoutMs: Number(process.env.GIT_FETCH_TIMEOUT_MS || 20000),
+    maxRepos: Number(process.env.GIT_MAX_REPOS || 100),
+    // A push is one commit, so the whole tree has to fit in one request.
+    maxPushFiles: Number(process.env.GIT_MAX_PUSH_FILES || 150),
+    maxPushChars: Number(process.env.GIT_MAX_PUSH_CHARS || 1_500_000),
+    // An import costs one request per file, so it is capped harder than a push.
+    maxImportFiles: Number(process.env.GIT_MAX_IMPORT_FILES || 60),
+    maxImportChars: Number(process.env.GIT_MAX_IMPORT_CHARS || 400_000),
+    maxFileChars: Number(process.env.GIT_MAX_FILE_CHARS || 100_000),
+  },
   // The only way an account can become an admin. Listing usernames here means
   // the role is decided by whoever runs the server, not by whoever registers.
   //   ADMIN_USERNAMES=membre1,membre2 npm start

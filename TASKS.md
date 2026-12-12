@@ -65,8 +65,8 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 164 Dart tests with a stubbed transport + 69 `node --test` server assertions
-      (6 files) + manual curl of every endpoint; an automated end-to-end pass against a live
+- [~] I-03 Tests front↔back: 164 Dart tests with a stubbed transport + 90 named `node --test` cases
+      (7 files, the git ones against a scripted GitHub) + manual curl of every endpoint; an automated end-to-end pass against a live
       server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
       typing latency, and the caret landing a character or two off (the input layer inherited a
@@ -188,9 +188,31 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       from the server afterwards rather than editing its own numbers. `kCodeFontFamily` moved to
       `lib/core/code_font.dart`, because the Editor paints code and this screen reads it and modules may
       not import each other. 14 Dart tests (`app/test/admin_tab_test.dart`), suite 164 (10)
-- [ ] P-05 Git, server side: `/api/git/*` over the GitHub REST API — list the account's repos, import a
-      public repo as a project, push a project tree as one commit. The token travels in a request header
-      only: never stored in Atlas, never logged, host pinned to `api.github.com` (20)
+- [x] P-05 Git, server side, done 2026-12-12: `server/src/routes/git.js` +
+      `server/src/services/github.js` — `/api/git/repos`, `/branches`, `/push`, `/import` over the GitHub
+      REST API. **No git binary and no repository on the server**, so the same code answers from a browser
+      tab and from a phone. A push is **one commit for the whole tree** (GitHub takes every file in a
+      single `git/trees` call: six calls for a 20-file project, and the branch advances with all of it or
+      not at all), built on the branch tip and patched with `force: false`, so CodePad can never bury a
+      teammate's commit - a branch that moved underneath us is a 409 that says *push again*. The token lives
+      in its own `x-github-token` header for one request: this module **owns no collection**, the token is
+      never part of a URL (so not in a log line or a driver error either), never echoed back in an answer,
+      shape-checked before it is placed in an outbound header, and it is deliberately not the CodePad JWT -
+      a GitHub credential must not ride inside a token replayed for a week. Only `api.github.com` is ever
+      dialed, and a redirect from it is refused rather than followed, because a client that follows
+      redirects keeps sending the token. A pasted `https://github.com/owner/repo` is accepted and reduced
+      to `owner/name`; any other host, or a name with an extra segment, is a 400 before anything is sent.
+      Budgets are measured locally (150 files / 1.5 M characters per push, 100 kB per imported file, 60
+      files, 400 kB per import), a path that climbs (`../`) refuses the whole push instead of dropping one
+      file, and GitHub trimming our tree (`truncated`) is a 413 - a repository that looks pushed and is not
+      is worse than one never pushed. An import reads the recursive tree once, drops what the editor could
+      not open **before** downloading it, decodes base64, calls a decoded file containing a NUL *binary*
+      rather than pasting it, maps extensions with the same table as `project.dart` (`.h` is C++ in both),
+      and returns a tree + a `skipped` list with a reason each - it does not create the project, because
+      that belongs to the Editor module. 22 named cases in `server/test/git.test.js` against a scripted
+      GitHub (nothing there dials the network or needs a token) + 1 route case in `api.test.js` proving the
+      door: no session 401, no token 400, a bad name 400, and the account holding no copy of the credential
+      afterwards (20)
 - [ ] P-06 Assistant: `GET/POST /api/ai` in front of Gemini with `GEMINI_API_KEY` in `server/.env` only,
       so the key never reaches a phone, plus a per-account hourly budget in the same spirit as the
       sandbox gate (12)

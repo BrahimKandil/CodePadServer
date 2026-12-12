@@ -197,6 +197,49 @@ delete the caller. Note what it cannot undo: a token already signed by that acco
 `requireAuth` until it expires - stateless JWTs cannot be recalled one at a time, which is why
 `JWT_SECRET` rotation is the documented kill switch for a whole deployment.
 
+## Git — one file at a time with GitHub — owner: Toi
+There is no git binary and no repository on the server: the backend speaks the GitHub REST API, which
+is why the same code works from a browser tab and from a phone. **A GitHub token is not a CodePad
+token.** It travels in its own header, `x-github-token`, for the duration of one request, and it is the
+one credential in this project that the server never keeps: no collection holds it, no response repeats
+it, it is never part of a URL (so it cannot reach an access log or a driver error), and it is never
+inside the Flutter bundle.
+
+| Method | Path | Auth | Body | Success |
+|---|---|---|---|---|
+| GET | `/api/git/repos` | Bearer + `x-github-token` | – | 200 `{items:[{full_name,private,default_branch,pushed_at,can_push}]}` |
+| GET | `/api/git/branches` | Bearer + `x-github-token` | `?repo=owner/name` | 200 `{repo,items:[{name,sha}]}` |
+| POST | `/api/git/push` | Bearer + `x-github-token` | `{repo,branch?,dir?,message?,files:[{path,content}]}` | 200 `{repo,branch,created_branch,commit,url,files,characters}` |
+| POST | `/api/git/import` | Bearer + `x-github-token` | `{repo,branch?}` | 200 `{repo,branch,name,files:[{path,language,content}],skipped:[{path,reason}],truncated}` |
+
+`files` comes from the request, and that is the module rule rather than a shortcut: the git surface owns
+no table, so it may not read the Editor's `projects` collection — and what reaches the repository is then
+exactly the tree the student is looking at. The app saves before it pushes, so the two are the same text.
+`import` answers with a tree instead of writing one: creating the project stays the Editor's job, so an
+import gets the caller's own id, passes the same validation as any save, and hits the same 409 on a name
+clash.
+
+| Case | Answer |
+|---|---|
+| no `x-github-token` header | 400 `paste your github token first` |
+| a token longer than 255 chars, or carrying a space or a newline | 400 — that is a header injection, not a token |
+| `repo` that is not `owner/name` | 400 `give a repository as owner/name` — a pasted `https://github.com/o/r` is accepted and reduced to its name, any **other** host is refused |
+| the only host ever dialed | `api.github.com`; a redirect from it is an error, because a client that follows redirects keeps sending the token |
+| github says 401 | 401 `github does not accept that token` |
+| the token cannot write that repository | 403, decided before a tree is built so nothing is paid for |
+| the branch moved while the commit was being built | 409 `push again` — the ref update is sent with `force: false`, so CodePad can never bury a teammate's commit |
+| over the push budget (`GIT_MAX_PUSH_FILES` 150 / `GIT_MAX_PUSH_CHARS` 1 500 000) | 413, measured locally |
+| github trimmed the tree we sent (`truncated`) | 413 — a half-pushed repository is worse than one that was not pushed |
+| a file path that climbs (`../`) | 400, and the whole push is refused rather than the file dropped |
+| a repository file in a language the editor cannot open, or over `GIT_MAX_FILE_CHARS` (100 kB), or past `GIT_MAX_IMPORT_FILES` (60) | not downloaded at all, and listed in `skipped` with the reason |
+| an import whose every file was skipped | 422 `that repository has no file codepad can open` |
+
+A push is **one commit for the whole tree**: GitHub takes every file in a single `git/trees` call, so a
+20-file project costs six calls, and the branch either advances with all of it or not at all. The
+extension → language map on an import is the same one the app's project model uses (`.h` is C++ there,
+so it is C++ here), and a decoded file containing a NUL is reported as binary instead of pasted into the
+editor.
+
 ## Shared
 | Method | Path | Auth | Success |
 |---|---|---|---|
