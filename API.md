@@ -240,6 +240,51 @@ extension → language map on an import is the same one the app's project model 
 so it is C++ here), and a decoded file containing a NUL is reported as binary instead of pasted into the
 editor.
 
+## Assistant — the server is the only thing that has the key — owner: Toi
+The floating button in the editor asks CodePad, and CodePad asks Gemini. The Flutter app never holds a
+Gemini key, never sees Google's URL, and cannot point the assistant at a model of its choosing: the key and
+the model name come from `server/.env`, so the whole surface is three routes about one question.
+
+| Method | Path | Auth | Body | Success |
+|---|---|---|---|---|
+| GET | `/api/ai/status` | Bearer | – | 200 `{enabled,model,kinds,per_hour,used,left,characters:{question,code}}` |
+| GET | `/api/ai/models` | Bearer | – | 200 `{items:[{name,label}],current}` |
+| POST | `/api/ai/answer` | Bearer | `{question,code?,language?,filename?,kind?}` (`kind` = `explain`\|`fix`\|`hint`\|`question`) | 200 `{answer,truncated,model,question_chars,code_chars,kind,per_hour,left}` |
+
+`status` is the call the button makes before it lets anyone type: a server with no `GEMINI_API_KEY` answers
+`enabled:false` once, in one place, instead of failing on the first question. `models` exists because
+otherwise "which name goes in `GEMINI_MODEL`" is a guess and a wrong guess is a 502 a student cannot fix.
+The key travels in the `x-goog-api-key` **header** and never in a query string — a URL is what a log line
+prints — and only `generativelanguage.googleapis.com` is ever dialed, on two fixed paths, with a redirect
+refused rather than followed.
+
+| Case | Answer |
+|---|---|
+| no session | 401 |
+| the hour is spent (`AI_MAX_PER_HOUR`, 15) | 429, decided **before** anything is dialed, so the budget holds whether or not a key is installed |
+| a question that is not text / code that is not text | 400 `question must be text`, `code must be text` |
+| question over 4 000, code over 30 000, prompt over 40 000 characters | 413 quoting the limit that was crossed |
+| no key on this server | 503 `no assistant on this server yet: GEMINI_API_KEY is not set` |
+| Google refuses the key or the request | 502 `the assistant key on this server was refused` (400/401/403), `no model of that name on this key` (404) |
+| Google is rate limiting us | 429 |
+| Google takes longer than `AI_FETCH_TIMEOUT_MS` (25 s) | 504 |
+| the prompt was blocked | 422 naming the `blockReason`, lowercase |
+| an empty answer | 502 `the assistant answered with nothing (safety / no text)` — a blank panel is never a success |
+| unreadable JSON | 502 `the assistant returned something unreadable` |
+
+`ai_calls` (the 14th collection) is a meter, not a transcript: it stores `user_id`, `kind`, `ok`, the
+model, the **character counts** and `created_at`, and never the question or the code — the file is already
+on Atlas under that account, and what a student asks belongs to them. A turn that never left the process
+(400 / 413 / 503) is not charged; a turn that reached Google and failed still is, because it cost the key.
+Rows older than a day are deleted on the way in, since a laptop-started server has no cron.
+
+An answer longer than `AI_MAX_ANSWER_CHARS` (12 000) is cut and reported with `truncated:true`, as is a
+`MAX_TOKENS` finish — half a sentence pasted into a buffer is worse than a visible "it stopped here". The
+system instruction is what makes the advice runnable here at all: no `pip install`/`npm install`/`.jar`
+(the sandbox has neither network nor package manager), Java is OpenJDK 8, a run has 5 seconds and stdin is
+the only input channel, `html`/`css` are rendered and never run, and a `hint` is the next step rather than
+the solution. Answers are asked for in the language the question was written in.
+
 ## Shared
 | Method | Path | Auth | Success |
 |---|---|---|---|

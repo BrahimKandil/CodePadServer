@@ -8,6 +8,7 @@ import projectsRouter from './routes/projects.js';
 import libsRouter from './routes/libs.js';
 import sharesRouter from './routes/shares.js';
 import gitRouter from './routes/git.js';
+import aiRouter from './routes/ai.js';
 import adminRouter from './routes/admin.js';
 import { adminHtml } from './adminPage.js';
 
@@ -50,6 +51,7 @@ app.use('/api/projects', mount(projectsRouter));
 app.use('/api/libs', mount(libsRouter));
 app.use('/api/shares', mount(sharesRouter));
 app.use('/api/git', mount(gitRouter));
+app.use('/api/ai', mount(aiRouter));
 app.use('/api/admin', mount(adminRouter));
 // `no-store` so a teacher who reloaded the page after a server change gets the
 // new markup instead of the browser's copy - the same trap as a stale web bundle.

@@ -65,8 +65,9 @@ Everything below is marked against what actually works today, not against what w
 ## Phase 6 — Integration (all)
 - [x] I-01 Composition root + 5-tab nav shell + one shared api client (6)
 - [x] I-02 Module isolation: no cross-module import; shared helpers live in `lib/core` only
-- [~] I-03 Tests front↔back: 164 Dart tests with a stubbed transport + 90 named `node --test` cases
-      (7 files, the git ones against a scripted GitHub) + manual curl of every endpoint; an automated end-to-end pass against a live
+- [~] I-03 Tests front↔back: 164 Dart tests with a stubbed transport + 105 named `node --test` cases
+      (7 files: the git ones against a scripted GitHub, the assistant ones against a scripted Gemini) +
+      manual curl of every endpoint; an automated end-to-end pass against a live
       server is still missing (6)
 - [x] I-04 Bug bash: caret/stale-overlay crash, blur-closes-popup, phantom dirty, sign-out on reload,
       typing latency, and the caret landing a character or two off (the input layer inherited a
@@ -213,9 +214,32 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       GitHub (nothing there dials the network or needs a token) + 1 route case in `api.test.js` proving the
       door: no session 401, no token 400, a bad name 400, and the account holding no copy of the credential
       afterwards (20)
-- [ ] P-06 Assistant: `GET/POST /api/ai` in front of Gemini with `GEMINI_API_KEY` in `server/.env` only,
-      so the key never reaches a phone, plus a per-account hourly budget in the same spirit as the
-      sandbox gate (12)
+- [x] P-06 Assistant, server side, done 2026-12-12: `server/src/routes/ai.js` +
+      `server/src/services/gemini.js` — `GET /api/ai/status`, `GET /api/ai/models`,
+      `POST /api/ai/answer`. The key is read from `server/.env` (`GEMINI_API_KEY`, with `GEMINI_MODEL`,
+      default `gemini-flash-latest`) and travels **only** in the `x-goog-api-key` header of a call to
+      `generativelanguage.googleapis.com`: never in a URL (a URL is what a log line prints), never in a
+      response, never in the Flutter bundle. Only two fixed paths are ever dialed and a redirect is refused
+      instead of followed, because a client that follows redirects keeps sending the key. The **model name
+      comes from the environment, never from a request**, and is shape-checked before it is placed in a
+      path - `/api/ai/models` exists so a wrong `GEMINI_MODEL` is a list to pick from rather than a 502 a
+      student cannot fix. `status` is what the floating button reads before it lets anyone type: a server
+      with no key says so once, in one place, instead of dying on the first question. The **budget is
+      checked before the key** (`config.ai.perHour`, 15 an hour) and lives in `ai_calls`, the 14th
+      collection, in the same spirit as the sandbox gate: a row is written only for a turn that actually
+      left the process, so a too-long file (413), a wrong shape (400) or a keyless server (503) cost the
+      student nothing, and a refused turn still counts. **The question and the code are never stored** - only
+      their lengths, which is all a quota needs, because the file itself is already on Atlas under that
+      account. Prompts are built here, not forwarded raw: a `// file (lang)` line, the code in a fence, the
+      question, capped by `maxQuestionChars` / `maxCodeChars` / `maxPromptChars`; the system instruction
+      tells the model the sandbox's real limits (no `pip install`, no `.jar`, OpenJDK 8, 5 s, stdin only),
+      the student's own language, and *hint = next step, not the solution*. A refusal is reported as one
+      (422 with the `blockReason`) and an empty answer names its `finishReason` rather than returning a
+      blank panel; `MAX_TOKENS` sets `truncated`, and an answer longer than `maxAnswerChars` is cut and
+      marked, because half a sentence pasted into a buffer is worse than a visible "it stopped here". Rows
+      older than a day are pruned on the way in, not by a job nobody starts on a laptop. 14 named cases in
+      `server/test/ai.test.js` against a scripted Gemini (no key, no network) + 1 route case in
+      `api.test.js` for the door and the meter (12)
 - [ ] P-07 Assistant, front side: a draggable floating button that opens a sheet on the current file and
       can put the answer into the buffer; the adaptive rules of `editor_screen.dart` apply (10)
 

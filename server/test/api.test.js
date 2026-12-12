@@ -733,6 +733,55 @@ test('the HTTP API on MongoDB', async (t) => {
     })).status, 401);
   });
 
+  // The assistant is a proxy for one key, so the contract worth proving is the door
+  // and the meter: who may ask, what a refusal costs, and that no question text is
+  // kept. The answer parsing lives in `ai.test.js`, against a scripted Google.
+  await t.test('the assistant is metered per account and never stores the question', async () => {
+    const { config } = await import('../src/config.js');
+    assert.equal((await http('GET', '/api/ai/status')).status, 401);
+
+    const status = await http('GET', '/api/ai/status', { token: state.stuToken });
+    assert.equal(status.status, 200);
+    assert.equal(typeof status.json.enabled, 'boolean');
+    assert.equal(status.json.per_hour, config.ai.perHour);
+    assert.deepEqual(status.json.kinds, ['explain', 'fix', 'hint', 'question']);
+    assert.equal(status.json.left, config.ai.perHour, 'a fresh hour starts with the whole budget');
+
+    // No key on this server is an answer of its own, and it is not paid for.
+    const key = config.ai.key;
+    config.ai.key = '';
+    const off = await http('POST', '/api/ai/answer', { token: state.stuToken, body: { question: 'why?' } });
+    assert.equal(off.status, 503);
+    assert.match(off.json.error, /GEMINI_API_KEY/);
+    assert.equal(await col('ai_calls').countDocuments({ user_id: state.stuId }), 0);
+    assert.equal((await http('GET', '/api/ai/models', { token: state.stuToken })).status, 503);
+    config.ai.key = key;
+
+    const shape = await http('POST', '/api/ai/answer', { token: state.stuToken, body: { question: 7 } });
+    assert.equal(shape.status, 400);
+    assert.equal(shape.json.error, 'question must be text');
+
+    // A spent hour is refused before anything is dialed, whoever holds the key.
+    const stamp = nowStamp();
+    const rows = [];
+    for (let i = 0; i < config.ai.perHour; i += 1) {
+      rows.push({ _id: await nextId('ai_calls'), user_id: state.stuId, created_at: stamp, ok: true });
+    }
+    await col('ai_calls').insertMany(rows);
+    const spent = await http('POST', '/api/ai/answer', { token: state.stuToken, body: { question: 'and now?' } });
+    assert.equal(spent.status, 429);
+    assert.match(spent.json.error, new RegExp(`${config.ai.perHour} questions an hour`));
+    assert.equal((await http('GET', '/api/ai/status', { token: state.stuToken })).json.left, 0);
+    assert.equal(await col('ai_calls').countDocuments({ user_id: state.stuId }), config.ai.perHour,
+      'a refused turn does not add to the meter');
+
+    // The meter is per account, so the rows written above belong to one id only -
+    // and they are removed again, because another case reads `left` as a fresh hour.
+    const mine = await col('ai_calls').countDocuments({ user_id: state.otherId });
+    assert.equal(mine, 0, "a spent hour is never somebody else's");
+    await col('ai_calls').deleteMany({ user_id: state.stuId });
+  });
+
   // The git routes hold no collection and never dial github in this suite, so what
   // is checked here is the door: who may ask, and what an answer may contain. The
   // requests that would reach github live in `git.test.js`, against a fake one.

@@ -20,7 +20,7 @@ let opening = null;
 
 export const COLLECTIONS = ['users', 'threads', 'replies', 'votes', 'executions',
   'docs', 'quiz_attempts', 'projects', 'user_libs', 'lib_installs',
-  'shares', 'comments', 'counters'];
+  'shares', 'comments', 'ai_calls', 'counters'];
 
 const INDEXES = [
   ['users', { username: 1 }, { unique: true }],
@@ -43,6 +43,9 @@ const INDEXES = [
   // A comment thread is per file, not per invitation: three readers of the same
   // file argue in one place, and the owner reads that one list.
   ['comments', { project_id: 1, path: 1, created_at: 1 }],
+  // The assistant's hourly budget is a count of one account's recent rows, and
+  // `prune()` deletes the same window backwards, so both want this index.
+  ['ai_calls', { user_id: 1, created_at: -1 }],
 ];
 
 /// Opens the pool and creates the indexes. Called once, before the port is
@@ -66,7 +69,7 @@ async function open(wanted) {
   });
   await client.connect();
   database = client.db(wanted);
-  // Sixteen index declarations against a cluster in Frankfurt cost about two
+  // Seventeen index declarations against a cluster in Frankfurt cost about two
   // seconds one after the other, which is a boot the teacher notices.
   await Promise.all(INDEXES.map(([name, key, options]) =>
     database.collection(name).createIndexes([{ key, ...options }])));

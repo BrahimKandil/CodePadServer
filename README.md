@@ -34,7 +34,7 @@ npm install
 npm start                   # http://localhost:3000
 ```
 Smoke test: `curl http://localhost:3000/health`.
-Server tests: `npm test` (Node's own runner, 6 files / 69 named cases). It needs the cluster
+Server tests: `npm test` (Node's own runner, 7 files / 105 named cases). It needs the cluster
 reachable: the server has no local database any more, so neither do its tests. The two suites that
 write use their own databases (`codepad_test`, `codepad_api_test`) and clear themselves.
 Demo content for the Forum tab: `npm run seed:demo` adds 8 threads with replies and votes under four
@@ -48,9 +48,9 @@ then binds the port, so a wrong `MONGODB_URI` fails at boot with a readable mess
 and the language list seed themselves on that first boot.
 
 ### Where the data lives
-One cluster (MongoDB Atlas M0, AWS eu-central-1), one database (`codepad`), thirteen collections:
+One cluster (MongoDB Atlas M0, AWS eu-central-1), one database (`codepad`), fourteen collections:
 `users`, `threads`, `replies`, `votes`, `executions`, `docs`, `quiz_attempts`, `projects`,
-`user_libs`, `lib_installs`, `shares`, `comments`, `counters`. `src/db.js` is the only file that knows
+`user_libs`, `lib_installs`, `shares`, `comments`, `ai_calls`, `counters`. `src/db.js` is the only file that knows
 the driver exists.
 
 Three rules keep the Flutter client untouched across the move off SQLite, and they are the reason the
@@ -67,6 +67,11 @@ The exception is the reader permission. `shares` and `comments` stay their own c
 `(project_id, path)`, because a file inside a project has no id of its own and both sides have to ask
 from the other direction — "who may read this file" and "what has this account been invited to". Copying
 the list into the project document would mean the owner's save overwrites the readers' answers.
+
+`ai_calls` is a meter, not a transcript: it counts the questions one account asked this hour and stores
+their character counts, never the question or the code. The Git routes deliberately own no collection at
+all — a push carries its own tree in the request and the credential arrives in a header for that one
+request, so there is nothing for the server to keep.
 
 `npm run db:export` reads the old SQLite file and writes `server/data/backup-<date>.json`;
 `npm run db:import` replays that file into the cluster. It is how this data got into Atlas, and the

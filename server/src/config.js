@@ -63,6 +63,23 @@ export const config = {
     maxImportChars: Number(process.env.GIT_MAX_IMPORT_CHARS || 400_000),
     maxFileChars: Number(process.env.GIT_MAX_FILE_CHARS || 100_000),
   },
+  // The floating assistant. One key, one account (the school's), and it stays in
+  // `.env`: the app asks the backend, the backend asks Google. The hourly budget
+  // exists because a student who leaves a question running in a loop would
+  // otherwise spend the key on their own file.
+  ai: {
+    host: 'generativelanguage.googleapis.com',
+    key: process.env.GEMINI_API_KEY || '',
+    model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
+    fetchTimeoutMs: Number(process.env.AI_FETCH_TIMEOUT_MS || 25000),
+    perHour: Number(process.env.AI_MAX_PER_HOUR || 15),
+    maxQuestionChars: Number(process.env.AI_MAX_QUESTION_CHARS || 4000),
+    maxCodeChars: Number(process.env.AI_MAX_CODE_CHARS || 30000),
+    maxPromptChars: Number(process.env.AI_MAX_PROMPT_CHARS || 40000),
+    maxAnswerChars: Number(process.env.AI_MAX_ANSWER_CHARS || 12000),
+    maxOutputTokens: Number(process.env.AI_MAX_OUTPUT_TOKENS || 1024),
+    temperature: Number(process.env.AI_TEMPERATURE || 0.2),
+  },
   // The only way an account can become an admin. Listing usernames here means
   // the role is decided by whoever runs the server, not by whoever registers.
   //   ADMIN_USERNAMES=membre1,membre2 npm start
