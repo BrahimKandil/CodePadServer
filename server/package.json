@@ -11,6 +11,7 @@
     "seed:demo": "node src/seed/demo.js",
     "db:inspect": "node src/tools/inspectDb.js",
     "db:export": "node src/tools/exportJson.js",
+    "db:atlas": "node src/tools/exportAtlas.js",
     "db:import": "node src/tools/importMongo.js",
     "test": "node --test test/"
   },
