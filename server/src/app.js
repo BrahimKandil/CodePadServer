@@ -6,6 +6,7 @@ import docsRouter from './routes/docs.js';
 import forumRouter from './routes/forum.js';
 import projectsRouter from './routes/projects.js';
 import libsRouter from './routes/libs.js';
+import sharesRouter from './routes/shares.js';
 
 /// Express 4 does not await a handler. With SQLite every query was synchronous,
 /// so a broken one threw inside the handler and the error middleware answered
@@ -44,6 +45,7 @@ app.use('/api/docs', mount(docsRouter));
 app.use('/api/forum', mount(forumRouter));
 app.use('/api/projects', mount(projectsRouter));
 app.use('/api/libs', mount(libsRouter));
+app.use('/api/shares', mount(sharesRouter));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {

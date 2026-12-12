@@ -393,6 +393,129 @@ test('the HTTP API on MongoDB', async (t) => {
     assert.ok(typeof r.json.error === 'string', 'and it is still a readable error for the app');
   });
 
+  await t.test('sharing a file invites by name or email and hands over read access', async () => {
+    const other = await http('POST', '/api/auth/register', {
+      body: { username: 'api_other', email: 'api_other@x.tn', password: 'secret123' },
+    });
+    state.otherToken = other.json.token;
+
+    const push = await http('POST', '/api/projects', {
+      token: state.stuToken,
+      body: {
+        name: 'shared-tree',
+        folders: [],
+        files: [{ path: 'src/main.py', language: 'python', content: 'print("shared")', stdin: '' }],
+      },
+    });
+    assert.equal(push.status, 201);
+    state.shareProject = push.json.id;
+    const path = 'src/main.py';
+    const open = (token) => http('GET',
+      `/api/shares/file?project_id=${state.shareProject}&path=${encodeURIComponent(path)}`, { token });
+    const invite = (token, to) => http('POST', '/api/shares', {
+      token, body: { project_id: state.shareProject, path, to },
+    });
+
+    // The popup needs a list to pick from, and that list is the one place an
+    // address could leak, so it ships a hint rather than the mail.
+    const lookup = await http('GET', '/api/auth/lookup?q=adm', { token: state.stuToken });
+    assert.equal(lookup.status, 200);
+    const hit = lookup.json.items.find((u) => u.username === 'api_admin');
+    assert.ok(hit, 'an account is findable by name');
+    assert.equal(hit.email, undefined, 'the address itself never leaves the server');
+    assert.notEqual(hit.hint, 'api_admin@x.tn');
+    assert.ok(hit.hint.includes('@'), `the hint is still recognisable: ${hit.hint}`);
+    assert.deepEqual((await http('GET', '/api/auth/lookup?q=a', { token: state.stuToken })).json.items, [],
+      'one keystroke is not a search');
+
+    assert.equal((await invite(state.stuToken, 'api_stu')).status, 400, 'you already own the file');
+    assert.equal((await invite(state.stuToken, 'ghost')).status, 404,
+      'an address with no account here has nowhere to be delivered');
+    assert.equal((await invite(state.otherToken, 'api_admin')).status, 404,
+      "a file that is not yours cannot be shared, and its existence is not confirmed");
+    assert.equal((await http('POST', '/api/shares', {
+      token: state.stuToken, body: { project_id: state.shareProject, path: 'gone.py', to: 'api_admin' },
+    })).status, 404, 'a path that is not in the tree');
+
+    const invited = await invite(state.stuToken, 'API_ADMIN@X.TN');
+    assert.equal(invited.status, 201, 'matched on the email, whatever the case');
+    state.shareId = invited.json.id;
+
+    const inbox = await http('GET', '/api/shares/inbox', { token: state.adminToken });
+    assert.equal(inbox.json.unread, 1, 'the unanswered invitation is the notification');
+    const shot = inbox.json.items.find((i) => i.id === state.shareId);
+    assert.equal(shot.project_name, 'shared-tree');
+    assert.equal(shot.owner.username, 'api_stu');
+    assert.equal(shot.available, true);
+    assert.equal((await open(state.adminToken)).status, 404, 'invited is not yet accepted');
+
+    const accept = await http('POST', `/api/shares/${state.shareId}/answer`, {
+      token: state.adminToken, body: { accept: true },
+    });
+    assert.equal(accept.json.status, 'accepted');
+    const read = await open(state.adminToken);
+    assert.equal(read.status, 200);
+    assert.equal(read.json.role, 'reader');
+    assert.equal(read.json.content, 'print("shared")');
+    assert.equal(read.json.readers, undefined, 'the roster of readers is the owner view only');
+    assert.equal((await open(state.otherToken)).status, 404, 'a stranger is not invited');
+    assert.equal((await http('PUT', `/api/projects/${state.shareProject}`, {
+      token: state.adminToken, body: { name: 'shared-tree', files: [], folders: [] },
+    })).status, 404, 'a reader cannot rewrite the tree');
+    const again = await invite(state.stuToken, 'api_admin');
+    assert.equal(again.json.note, 'already a reader', 're-inviting is not an error');
+
+    const note = await http('POST', '/api/shares/file/comments', {
+      token: state.adminToken, body: { project_id: state.shareProject, path, line: 1, body: 'why print?' },
+    });
+    assert.equal(note.status, 201);
+    assert.equal(note.json.author, 'api_admin', 'the owner needs to know who wrote it');
+    state.commentId = note.json.id;
+    assert.equal((await http('POST', '/api/shares/file/comments', {
+      token: state.otherToken, body: { project_id: state.shareProject, path, body: 'nope' },
+    })).status, 404);
+    assert.equal((await http('POST', '/api/shares/file/comments', {
+      token: state.adminToken, body: { project_id: state.shareProject, path, body: '   ' },
+    })).status, 400);
+
+    const ownerView = await open(state.stuToken);
+    assert.equal(ownerView.json.role, 'owner');
+    assert.equal(ownerView.json.comments.length, 1);
+    assert.equal(ownerView.json.comments[0].author, 'api_admin');
+    assert.deepEqual(ownerView.json.readers, [{ id: state.shareId, username: 'api_admin', status: 'accepted' }]);
+    const sent = await http('GET', '/api/shares/sent', { token: state.stuToken });
+    assert.equal(sent.json.items.find((s) => s.id === state.shareId).comments, 1);
+
+    assert.equal((await http('PATCH', `/api/shares/file/comments/${state.commentId}`, {
+      token: state.otherToken, body: { resolved: true },
+    })).status, 403, 'a stranger does not close someone else\'s thread');
+    const resolved = await http('PATCH', `/api/shares/file/comments/${state.commentId}`, {
+      token: state.stuToken, body: { resolved: true },
+    });
+    assert.equal(resolved.json.resolved, true, 'the file owner may');
+
+    assert.equal((await http('DELETE', `/api/shares/${state.shareId}`, { token: state.adminToken })).status, 404,
+      'only the owner revokes');
+    assert.equal((await http('DELETE', `/api/shares/${state.shareId}`, { token: state.stuToken })).status, 204);
+    assert.equal((await open(state.adminToken)).status, 404, 'and revoking takes the file back');
+
+    // A declined invitation is a closed door, not a pending one.
+    const decline = await invite(state.stuToken, 'api_other');
+    await http('POST', `/api/shares/${decline.json.id}/answer`, { token: state.otherToken, body: { accept: false } });
+    assert.equal((await open(state.otherToken)).status, 404);
+    const declined = (await http('GET', '/api/shares/inbox', { token: state.otherToken })).json.items
+      .find((i) => i.id === decline.json.id);
+    assert.equal(declined.status, 'declined');
+    const rearmed = await invite(state.stuToken, 'api_other');
+    assert.equal(rearmed.json.note, 'invitation sent again');
+
+    // Deleting the project must not leave a dead id in either collection.
+    assert.equal((await http('DELETE', `/api/projects/${state.shareProject}`, { token: state.stuToken })).json.deleted,
+      state.shareProject);
+    assert.equal(await col('shares').countDocuments({ project_id: state.shareProject }), 0);
+    assert.equal(await col('comments').countDocuments({ project_id: state.shareProject }), 0);
+  });
+
   await t.test('an unknown path is the same JSON 404 as before', async () => {
     const r = await http('GET', '/api/nope');
     assert.equal(r.status, 404);

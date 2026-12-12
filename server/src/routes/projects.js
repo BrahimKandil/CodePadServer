@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { col, nextId, nowStamp, row } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { dropProjectShares } from './shares.js';
 
 const router = Router();
 
@@ -155,6 +156,9 @@ router.delete('/:id', requireAuth, async (req, res) => {
   if (!project) return res.status(404).json({ error: 'project not found' });
   // The files live inside this document now, so deleting the project deletes them.
   await projects().deleteOne({ _id: project.id });
+  // ...but the invitations and their comment threads live in their own collections
+  // and would otherwise keep a dead project id forever.
+  await dropProjectShares(project.id);
   res.json({ deleted: project.id });
 });
 

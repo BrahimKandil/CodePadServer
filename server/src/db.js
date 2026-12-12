@@ -19,7 +19,8 @@ let database = null;
 let opening = null;
 
 export const COLLECTIONS = ['users', 'threads', 'replies', 'votes', 'executions',
-  'docs', 'quiz_attempts', 'projects', 'user_libs', 'lib_installs', 'counters'];
+  'docs', 'quiz_attempts', 'projects', 'user_libs', 'lib_installs',
+  'shares', 'comments', 'counters'];
 
 const INDEXES = [
   ['users', { username: 1 }, { unique: true }],
@@ -34,6 +35,14 @@ const INDEXES = [
   ['user_libs', { user_id: 1, name: 1, language: 1 }, { unique: true }],
   ['user_libs', { user_id: 1, expires_at: -1 }],
   ['lib_installs', { user_id: 1, created_at: -1 }],
+  // One invitation per (file, person): re-inviting a reader who already said no
+  // updates that row instead of stacking a second notification.
+  ['shares', { project_id: 1, path: 1, invitee_id: 1 }, { unique: true }],
+  ['shares', { invitee_id: 1, status: 1 }],
+  ['shares', { owner_id: 1, created_at: -1 }],
+  // A comment thread is per file, not per invitation: three readers of the same
+  // file argue in one place, and the owner reads that one list.
+  ['comments', { project_id: 1, path: 1, created_at: 1 }],
 ];
 
 /// Opens the pool and creates the indexes. Called once, before the port is
@@ -57,7 +66,7 @@ async function open(wanted) {
   });
   await client.connect();
   database = client.db(wanted);
-  // Twelve index declarations against a cluster in Frankfurt cost about two
+  // Sixteen index declarations against a cluster in Frankfurt cost about two
   // seconds one after the other, which is a boot the teacher notices.
   await Promise.all(INDEXES.map(([name, key, options]) =>
     database.collection(name).createIndexes([{ key, ...options }])));

@@ -45,9 +45,10 @@ then binds the port, so a wrong `MONGODB_URI` fails at boot with a readable mess
 and the language list seed themselves on that first boot.
 
 ### Where the data lives
-One cluster (MongoDB Atlas M0, AWS eu-central-1), one database (`codepad`), eleven collections:
+One cluster (MongoDB Atlas M0, AWS eu-central-1), one database (`codepad`), thirteen collections:
 `users`, `threads`, `replies`, `votes`, `executions`, `docs`, `quiz_attempts`, `projects`,
-`user_libs`, `lib_installs`, `counters`. `src/db.js` is the only file that knows the driver exists.
+`user_libs`, `lib_installs`, `shares`, `comments`, `counters`. `src/db.js` is the only file that knows
+the driver exists.
 
 Three rules keep the Flutter client untouched across the move off SQLite, and they are the reason the
 app did not need a single line changed:
@@ -58,6 +59,11 @@ app did not need a single line changed:
 - **children are embedded, not joined** — a doc carries its `quizzes`, a project carries its `files`.
   What used to be `quizzes` and `project_files` tables are no longer collections, so a page and its
   questions come back in one round trip to Frankfurt instead of two.
+
+The exception is the reader permission. `shares` and `comments` stay their own collections, keyed by
+`(project_id, path)`, because a file inside a project has no id of its own and both sides have to ask
+from the other direction — "who may read this file" and "what has this account been invited to". Copying
+the list into the project document would mean the owner's save overwrites the readers' answers.
 
 `npm run db:export` reads the old SQLite file and writes `server/data/backup-<date>.json`;
 `npm run db:import` replays that file into the cluster. It is how this data got into Atlas, and the

@@ -77,7 +77,9 @@ Everything below is marked against what actually works today, not against what w
       default only. Vercel was assessed and rejected for this backend — see README (6)
 
 ## Phase 7 — Delivery
-- [~] L-01 Debug APK built (all ABIs) + release web bundle built; release APK not yet (4)
+- [~] L-01 Debug **and release** APKs built (release: 54,9 Mo vs 182 Mo, arm64+arm32+x86_64, same debug
+      signing key so it installs over the debug one) + release web bundle; neither is signed with a real
+      key and the release `applicationId` still points at a debug keystore (4)
 - [ ] L-02 Report + per-module manual (each, 6)
 - [ ] L-03 Rehearsal + backup video on a phone (all, 4)
 
@@ -107,7 +109,7 @@ Everything below is marked against what actually works today, not against what w
       (send the tree to the server / take a project back from it) and refuses politely when signed out;
       `import` now takes several device files at once and never overwrites a local name (8)
 - [x] R-03 Backend off SQLite onto MongoDB (decided 2026-12-05, done 2026-12-06). Atlas M0 holds
-      11 collections; `src/db.js` is the only file that knows the driver exists (`mongodb@5.9.2`, pinned
+      13 collections; `src/db.js` is the only file that knows the driver exists (`mongodb@5.9.2`, pinned
       because newer lines declare Node >= 20). Three shape rules — integer ids from a `counters`
       collection, timestamps kept as `YYYY-MM-DD HH:MM:SS` strings, `quizzes`/`files` embedded and
       `_id` renamed back to `id` — are why the app needed **no** change: 131 Dart tests still pass.
@@ -126,5 +128,34 @@ Everything below is marked against what actually works today, not against what w
 - [ ] R-06 Git tab (6th destination) over the GitHub REST API with a per-account token: push the
       account project, list/fetch a repo, import a public repo as a project. No git binary, so it works
       from the browser and the phone (20)
+
+## Phase 10 — Demandes du 12 décembre (partage, admin, git, assistant)
+Delivered in two announced phases, so a broken share cannot block the demo:
+**1 = P-01..P-04 (partage + admin), 2 = P-05..P-07 (git + assistant).**
+- [~] P-01 Share a **file**, not a project, as a reader. `server/src/routes/shares.js`: `POST /api/shares`
+      invites by username **or** email (matched case-insensitively, no mail is ever sent, an unknown
+      account is a 404), `GET /api/shares/inbox` is the bell (the unanswered invitation *is* the
+      notification), `POST /api/shares/:id/answer` accepts or declines, `DELETE /api/shares/:id` revokes,
+      `GET /api/shares/sent` shows the owner who said yes and how many notes they left, and
+      `GET /api/shares/file` opens the file with `role` = `owner` | `reader`. A stranger gets a 404, never
+      a 403, so the endpoint cannot be used to discover which projects exist. `projects.js` cascades the
+      two new collections on delete; `GET /api/auth/lookup` feeds the picker with masked addresses
+      (`ap…in@…tn`) and at most 8 rows. 13 `node --test` cases. Front not wired yet (16)
+- [ ] P-02 Front of the share: the button in the editor's top bar, the invite popup with the name/mail
+      search, the bell with its badge, and accepted files imported **read-only** with a comments panel
+      (reader writes the note, owner reads it). Sheet on a phone, side panel on a window (16)
+- [ ] P-03 Admin, server side (`R-04`): `/api/admin/*` for the counters, another user's detail, and
+      read/write of docs, threads and projects that are not yours, plus one page at `GET /admin` rendered
+      by the backend so the teacher needs no Flutter build (16)
+- [ ] P-04 Admin, front side (`R-04`): a 6th destination that only appears when `session.role == 'admin'`,
+      the nav list becoming computed so the `IndexedStack` index still matches the destination index (10)
+- [ ] P-05 Git, server side: `/api/git/*` over the GitHub REST API — list the account's repos, import a
+      public repo as a project, push a project tree as one commit. The token travels in a request header
+      only: never stored in Atlas, never logged, host pinned to `api.github.com` (20)
+- [ ] P-06 Assistant: `GET/POST /api/ai` in front of Gemini with `GEMINI_API_KEY` in `server/.env` only,
+      so the key never reaches a phone, plus a per-account hourly budget in the same spirit as the
+      sandbox gate (12)
+- [ ] P-07 Assistant, front side: a draggable floating button that opens a sheet on the current file and
+      can put the answer into the buffer; the adaptive rules of `editor_screen.dart` apply (10)
 
 

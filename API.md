@@ -15,6 +15,7 @@ Status key: ✅ implemented.
 | POST | `/api/auth/refresh` | Bearer | – | 200 `{token,user}` |
 | PATCH | `/api/auth/me` | Bearer | `{username?,email?}` | 200 `{token,user}` (new token: role may change) |
 | POST | `/api/auth/password` | Bearer | `{current,password}` | 200 `{ok:true}` |
+| GET | `/api/auth/lookup` | Bearer | `?q=<2+ chars>` | 200 `{items:[{id,username,hint}]}` (≤ 8, `hint` is the masked address) |
 | GET | `/api/auth/users` | admin | – | 200 `{items:[{id,username,email,role,runs,quizzes}]}` |
 | PATCH | `/api/auth/users/:id/role` | admin | `{role}` | 200 `{user}` |
 
@@ -38,6 +39,44 @@ Validation is all-or-nothing before any write: name ≤ 60 chars, ≤ 200 files,
 stay inside the project (no `..`), language must be one of the supported ones, no duplicate path.
 409 when the owner already has a project with that name, 404 for someone else's project.
 The editor keeps working offline: this is the hand-off, not the storage it types into.
+
+## Sharing a file with another account — owner: Toi
+A share is granted for **one path inside one project**, never for a whole project and never for a
+directory: an embedded file has no id of its own, so its identity is `(project_id, path)`. Rename or
+delete the file and the permission is gone with it — the safe direction for a permission.
+
+| Method | Path | Auth | Body | Success |
+|---|---|---|---|---|
+| POST | `/api/shares` | owner of the file | `{project_id,path,to}` (`to` = username **or** email) | 201 `{id,status,invitee}` |
+| GET | `/api/shares/inbox` | Bearer | – | 200 `{items:[{id,project_id,project_name,path,language,owner,status,available,created_at,answered_at}],unread}` |
+| POST | `/api/shares/:id/answer` | the invitee | `{accept:true\|false}` | 200 `{id,status}` |
+| DELETE | `/api/shares/:id` | owner of the file | – | 204 |
+| GET | `/api/shares/sent` | owner of the file | – | 200 `{items:[{id,project_id,path,invitee,status,created_at,comments}]}` |
+| GET | `/api/shares/file` | owner or accepted reader | `?project_id=&path=` | 200 `{project_id,project_name,path,language,content,updated_at,role,comments,[readers]}` |
+| POST | `/api/shares/file/comments` | owner or accepted reader | `{project_id,path,line,body}` | 201 `{id,project_id,path,author_id,author,line,body,resolved,created_at}` |
+| PATCH | `/api/shares/file/comments/:id` | its author or the file owner | `{resolved:true\|false}` | 200 `{id,resolved}` |
+| DELETE | `/api/shares/file/comments/:id` | author, file owner, or admin | – | 204 |
+
+`status` is `invited` → `accepted` \| `declined`. There is no mail and no push: the row itself is the
+notification, which is why `GET /api/shares/inbox` also returns `unread` (the count of `invited`) for the
+bell badge, and why one call answers both "what am I being asked" and "what can I already open".
+
+| Case | Answer |
+|---|---|
+| `to` matches no account | 404 — an address with no account here has nowhere to be delivered |
+| inviting yourself | 400 — you already own that file |
+| re-inviting an accepted reader | 200 `{note:"already a reader"}`, no duplicate row |
+| re-inviting a declined one | 200 `{note:"invitation sent again"}` — the row is re-armed, not appended |
+| the file, or the whole project, is not yours | 404, not 403, so the endpoint cannot enumerate projects |
+| a reader who was revoked, or who declined | 404 on `GET /api/shares/file` |
+| the owner deleted the file after inviting | the invitation still lists, with `available:false` |
+| comment over 2 000 characters | truncated; empty after trimming is 400 |
+
+A reader **reads and annotates**; nothing here lets them write the tree, run as the owner, or remove
+someone else. `GET /api/shares/file` returns `readers` only for the owner, so a reader cannot see who
+else was invited. Deleting a project drops its `shares` and `comments` rows in the same request.
+The `shares`/`comments` collections are the last two of the 13; `dropProjectShares()` in `routes/shares.js`
+is the only cascade `projects.js` calls.
 
 ## Execution — owner: Toi
 | Method | Path | Auth | Body | Success |

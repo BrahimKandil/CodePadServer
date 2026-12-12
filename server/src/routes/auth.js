@@ -12,6 +12,20 @@ const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, rol
 const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, config.jwtSecret, { expiresIn: config.jwtExpires });
 const byId = async (id) => row(await users().findOne({ _id: id }));
 
+// A typed search goes into a RegExp, so its metacharacters are data, not syntax.
+const escapeRx = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/// `sami.b@esprit.tn` becomes `sa…i.b@…tn` - a person can recognise their own
+/// address without the endpoint becoming a directory.
+const maskEmail = (email) => {
+  const at = String(email || '').indexOf('@');
+  if (at < 1) return '';
+  const name = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  const shown = name.length <= 3 ? name : `${name.slice(0, 2)}…${name.slice(-2)}`;
+  return `${shown}@…${domain.slice(-2)}`;
+};
+
 router.post('/register', async (req, res) => {
   const { username, email, password } = req.body || {};
   if (!username || !email || !password) {
@@ -111,6 +125,27 @@ router.post('/password', requireAuth, async (req, res) => {
   }
   await users().updateOne({ _id: user._id }, { $set: { password_hash: bcrypt.hashSync(String(next), 10) } });
   res.json({ ok: true });
+});
+
+/// Not the admin roster. Sharing needs to turn a typed name or mail into an id,
+/// and the whole account list cannot be handed to any signed-in student for that
+/// - so this answers with at most 8 rows, and the mail only as a hint: enough to
+/// tell `sami.b` from `sami.t`, not enough to harvest addresses.
+router.get('/lookup', requireAuth, async (req, res) => {
+  const q = String(req.query.q ?? '').trim().toLowerCase();
+  if (q.length < 2) return res.json({ items: [] });
+  const rx = new RegExp(escapeRx(q), 'i');
+  const list = await users().find(
+    { $or: [{ username: rx }, { email: rx }] },
+    { projection: { username: 1, email: 1 }, limit: 8 },
+  ).toArray();
+  res.json({
+    items: list.map((u) => ({
+      id: u._id,
+      username: u.username,
+      hint: maskEmail(u.email),
+    })),
+  });
 });
 
 /// Admin only: who is on the account, with their quiz and run counts. The
