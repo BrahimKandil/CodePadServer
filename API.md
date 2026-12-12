@@ -261,6 +261,13 @@ The key travels in the `x-goog-api-key` **header** and never in a query string �
 prints — and only `generativelanguage.googleapis.com` is ever dialed, on two fixed paths, with a redirect
 refused rather than followed.
 
+The default model was picked by **measurement on this machine, 2026-12-12**, through these very routes: a
+two-line python question came back in **0.99 s** from `gemini-flash-lite-latest`, while the thinking alias
+`gemini-flash-latest` took 37 s for a hint and 61 s for an explain. And `gemini-2.5-flash` answers **404 on
+a call** although it appears in `/api/ai/models`, so that list narrows the guess about a name; it does not
+settle it. An answer carries the concrete model that spoke (today the alias resolves to
+`gemini-3.5-flash-lite`), because a slow reply has to be traceable to the alias that caused it.
+
 | Case | Answer |
 |---|---|
 | no session | 401 |
@@ -270,7 +277,7 @@ refused rather than followed.
 | no key on this server | 503 `no assistant on this server yet: GEMINI_API_KEY is not set` |
 | Google refuses the key or the request | 502 `the assistant key on this server was refused` (400/401/403), `no model of that name on this key` (404) |
 | Google is rate limiting us | 429 |
-| Google takes longer than `AI_FETCH_TIMEOUT_MS` (25 s) | 504 |
+| Google takes longer than `AI_FETCH_TIMEOUT_MS` (60 s) | 504 |
 | the prompt was blocked | 422 naming the `blockReason`, lowercase |
 | an empty answer | 502 `the assistant answered with nothing (safety / no text)` — a blank panel is never a success |
 | unreadable JSON | 502 `the assistant returned something unreadable` |

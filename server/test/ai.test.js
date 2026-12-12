@@ -54,11 +54,16 @@ test('the assistant proxy keeps the key to itself', async (t) => {
 
   await t.test('only the two documented paths are ever built', async () => {
     const gh = fakeGemini({ replies: { models: [{ name: 'models/gemini-3-flash' }, { name: 'models/text-embedding-004' }] } });
-    const list = await client({ fetchImpl: gh.fetchImpl, limits: LAX }).listModels();
+    const list = await client({
+      fetchImpl: gh.fetchImpl, limits: LAX, model: 'gemini-flash-lite-latest',
+    }).listModels();
     assert.equal(new URL(gh.calls[0].url).pathname, '/v1beta/models');
     assert.deepEqual(list.items, [{ name: 'gemini-3-flash', label: 'gemini-3-flash' }],
       'an embedding model is not something the editor can ask');
-    assert.equal(list.current, 'gemini-flash-latest');
+    // The name the caller configured, not a default baked into the assertion: which
+    // alias answers is a `.env` decision, and a test that repeats it would fail for
+    // the wrong reason the day the model changes.
+    assert.equal(list.current, 'gemini-flash-lite-latest');
   });
 
   await t.test('a model name from the environment cannot become a path', async () => {

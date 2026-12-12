@@ -218,7 +218,7 @@ Delivered in two announced phases, so a broken share cannot block the demo:
 - [x] P-06 Assistant, server side, done 2026-12-12: `server/src/routes/ai.js` +
       `server/src/services/gemini.js` — `GET /api/ai/status`, `GET /api/ai/models`,
       `POST /api/ai/answer`. The key is read from `server/.env` (`GEMINI_API_KEY`, with `GEMINI_MODEL`,
-      default `gemini-flash-latest`) and travels **only** in the `x-goog-api-key` header of a call to
+      default `gemini-flash-lite-latest`, see P-09) and travels **only** in the `x-goog-api-key` header of a call to
       `generativelanguage.googleapis.com`: never in a URL (a URL is what a log line prints), never in a
       response, never in the Flutter bundle. Only two fixed paths are ever dialed and a redirect is refused
       instead of followed, because a client that follows redirects keeps sending the key. The **model name
@@ -281,5 +281,16 @@ Delivered in two announced phases, so a broken share cannot block the demo:
       different things, and a `cloud_sync` test whose tap had become ambiguous; Git got
       `Icons.account_tree_outlined`. 12 Dart cases, including that the token never appears in a URL and
       that the text pushed is exactly the text on screen (12)
+- [x] P-09 Assistant, live key installed and measured, 2026-12-12: the key went into `server/.env`
+      (`GEMINI_API_KEY` + `GEMINI_MODEL`, both gitignored) and the backend was restarted to read it. Proved
+      through its own routes, not against a fake: `/api/ai/status` answered `enabled:true`, one real question
+      about a two-line python file came back in **0.99 s** in French with a fenced fix, and the meter moved
+      `left 14 → 13` in `ai_calls`. Two findings changed the defaults: the thinking alias
+      `gemini-flash-latest` took **37 s** for a hint and **61 s** for an explain — far past the 25 s window
+      then configured, so every question would have been a 504 — and `gemini-2.5-flash`, which the model list
+      advertises, answers **404 when called**, so the list narrows a name rather than proving it. The default
+      is now `gemini-flash-lite-latest` (0.8-0.9 s here, and it caught the off-by-one in a bubble sort
+      unprompted) with `AI_FETCH_TIMEOUT_MS` at 60 s so a heavier alias stays selectable. The refused turn is
+      still charged, which is the documented rule: it reached Google and cost the key (10)
 
 

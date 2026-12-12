@@ -200,7 +200,10 @@ field asks for the answer, and one who is offered a hint gets the next step.
 
 The app never speaks to Google. It reads `GET /api/ai/status` before it lets anyone type, so a server
 without a key says so once, in one place, instead of failing on the first question; a question then goes to
-CodePad, which builds the prompt and holds the key. The budget (`AI_MAX_PER_HOUR`, 15) is the server's, and
+CodePad, which builds the prompt and holds the key. The model (`GEMINI_MODEL`, default
+`gemini-flash-lite-latest`) was chosen by the clock: the same question took 0.9 s there and 37-61 s on the
+thinking alias, and a learner who waits a minute for a hint closes the tab.
+The budget (`AI_MAX_PER_HOUR`, 15) is the server's, and
 when it runs out the sheet says so in a sentence and re-reads the count, so the badge on the button cannot
 disagree with what was just refused.
 
@@ -300,9 +303,9 @@ Windows desktop builds need Visual Studio, which is not installed here — use w
 - `!install <package>` works for pure-Python wheels and CommonJS npm packages, and for your own
   `.java` / `.h` files. `underscore`-style ES-module-only packages and anything bigger than the
   character budget are not reachable, and the panel says so before wasting the run.
-- The assistant and the Git panel are proven against **scripted** answers, not a live account: no
-  `GEMINI_API_KEY` has been created for this project yet, and no push has ever landed on GitHub from this
-  app. What the tests pin down is what leaves the phone — one header, one commit, the exact buffer — and
-  what may be written back into it.
+- The assistant has answered once for real — **from the backend, not from the app**: a two-line python
+  question came back in 0.99 s and the hourly meter moved. The Git panel has never landed a commit on
+  GitHub, and neither surface has been driven from a phone. The Dart tests run against scripted answers, so
+  they prove what leaves the phone (one header, one commit, the exact buffer) but not what GitHub replies.
 - None of this batch has been seen on a phone screen. The web build is rebuilt at the end of the phase, and
   the editor's layout on a 400 dp device (floating button over the problem strip) still needs a look.

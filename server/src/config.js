@@ -67,11 +67,18 @@ export const config = {
   // `.env`: the app asks the backend, the backend asks Google. The hourly budget
   // exists because a student who leaves a question running in a loop would
   // otherwise spend the key on their own file.
+  //
+  // The two defaults below were **measured on this machine, 2026-12-12**, through
+  // this very route: `gemini-flash-lite-latest` answered a real two-line python
+  // question in 0.8-0.9 s, while the thinking alias `gemini-flash-latest` took
+  // 37 s for a hint and 61 s for an explain. A learner who waits a minute for a
+  // hint will close the tab, so the fast alias is the default and the window is
+  // wide enough for a slower one to be chosen in `.env`.
   ai: {
     host: 'generativelanguage.googleapis.com',
     key: process.env.GEMINI_API_KEY || '',
-    model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
-    fetchTimeoutMs: Number(process.env.AI_FETCH_TIMEOUT_MS || 25000),
+    model: process.env.GEMINI_MODEL || 'gemini-flash-lite-latest',
+    fetchTimeoutMs: Number(process.env.AI_FETCH_TIMEOUT_MS || 60000),
     perHour: Number(process.env.AI_MAX_PER_HOUR || 15),
     maxQuestionChars: Number(process.env.AI_MAX_QUESTION_CHARS || 4000),
     maxCodeChars: Number(process.env.AI_MAX_CODE_CHARS || 30000),
