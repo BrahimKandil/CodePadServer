@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/present.dart';
 import '../../core/code_font.dart';
 import '../../core/state.dart';
 import '../../core/tab_clock.dart';
@@ -459,7 +460,7 @@ class _AccountPageState extends State<_AccountPage> {
 
   Future<void> _resetPassword() async {
     _temporary.clear();
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showPanelDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Temporary password for ${widget.name}'),
@@ -500,7 +501,7 @@ class _AccountPageState extends State<_AccountPage> {
 
   Future<void> _deleteAccount() async {
     final counts = (_data?['counts'] as Map?)?.cast<String, dynamic>() ?? {};
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showPanelDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${widget.name}?'),
@@ -683,7 +684,7 @@ class _ProjectPageState extends State<_ProjectPage> {
   }
 
   Future<void> _delete() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showPanelDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${widget.name}"?'),

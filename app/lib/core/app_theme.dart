@@ -8,6 +8,18 @@ class AppTheme {
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);
 
+  /// The theme popups are painted with, whatever the app itself is wearing.
+  /// The workbench stays dark because code reads better on it, but every sheet,
+  /// dialog and menu holds text a student has to read, and those get the light
+  /// palette. It is the same build path as `light()` so the two can never drift
+  /// apart in spacing, radius or the teal/amber identity.
+  static final ThemeData panel = _build(Brightness.light);
+
+  /// The colour behind a panel's content. A modal sheet reads its own background
+  /// from the theme found at the caller, which in a dark app is the dark one, so
+  /// the sheet is handed this instead and only its content inherits [panel].
+  static const Color panelBackground = Colors.white;
+
   static ThemeData _build(Brightness b) {
     final scheme = ColorScheme.fromSeed(
       seedColor: _seed,
@@ -88,6 +100,16 @@ class AppTheme {
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         backgroundColor: isDark ? const Color(0xFF131B24) : Colors.white,
+      ),
+      // A sheet is painted from the theme found at the caller, so the panel
+      // theme has to carry the sheet look as well as the dialog look.
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: isDark ? const Color(0xFF131B24) : panelBackground,
+        surfaceTintColor: Colors.transparent,
+        modalBarrierColor: isDark ? const Color(0xB3000000) : const Color(0x731B2733),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 66,

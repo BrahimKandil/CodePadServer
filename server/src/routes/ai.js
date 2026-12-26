@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { config } from '../config.js';
 import { col, nextId, nowStamp } from '../db.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { AiError, KINDS, gemini } from '../services/gemini.js';
 
 const router = Router();
@@ -40,6 +40,53 @@ async function usedRecently(userId) {
   });
 }
 
+/// Both paid routes are the same transaction: read the hour, dial Google, write
+/// one row saying whether the turn was spent. Only the prompt and the fields kept
+/// differ, so the meter is written once and cannot drift between the two.
+async function metered(req, run, { kind, row }) {
+  const used = await usedRecently(req.user.sub);
+  if (used >= config.ai.perHour) {
+    throw new AiError(`the assistant is limited to ${config.ai.perHour} questions an hour - try again later`, 429);
+  }
+
+  let out;
+  try {
+    out = await run();
+  } catch (err) {
+    // A request that never left this process must not cost the caller their turn:
+    // too long, wrong shape, or no key on the server at all.
+    if (err instanceof AiError && [400, 413, 503].includes(err.status)) throw err;
+    await calls().insertOne({
+      _id: await nextId('ai_calls'),
+      user_id: req.user.sub,
+      kind: kind(null),
+      ok: false,
+      created_at: nowStamp(),
+    });
+    throw err;
+  }
+
+  await calls().insertOne({
+    _id: await nextId('ai_calls'),
+    user_id: req.user.sub,
+    kind: kind(out),
+    ok: true,
+    // What was asked is not logged: the file is already on Atlas, and the question
+    // belongs to the student. Only its size is kept, which is all the quota needs.
+    ...row(out),
+    model: out.model,
+    created_at: nowStamp(),
+  });
+  await prune();
+
+  const spent = await usedRecently(req.user.sub);
+  return {
+    ...out,
+    per_hour: config.ai.perHour,
+    left: Math.max(0, config.ai.perHour - spent),
+  };
+}
+
 /// The floating button asks this before it lets anyone type: a server with no key
 /// says so once, in one place, instead of failing on the first question.
 router.get('/status', requireAuth, call(async (req) => {
@@ -53,6 +100,9 @@ router.get('/status', requireAuth, call(async (req) => {
     used,
     left: Math.max(0, config.ai.perHour - used),
     characters: { question: config.ai.maxQuestionChars, code: config.ai.maxCodeChars },
+    // The teacher's page sizes its own file box from these, so the number a
+    // refusal quotes is the number the form was built with.
+    quiz: { max_chars: config.ai.maxRagChars, max_questions: config.ai.maxQuizQuestions },
   };
 }));
 
@@ -61,11 +111,6 @@ router.get('/status', requireAuth, call(async (req) => {
 router.get('/models', requireAuth, call(() => gemini.listModels()));
 
 router.post('/answer', requireAuth, call(async (req) => {
-  const used = await usedRecently(req.user.sub);
-  if (used >= config.ai.perHour) {
-    throw new AiError(`the assistant is limited to ${config.ai.perHour} questions an hour - try again later`, 429);
-  }
-
   const sent = {
     question: req.body?.question,
     code: req.body?.code,
@@ -80,45 +125,38 @@ router.post('/answer', requireAuth, call(async (req) => {
     throw new AiError('question must be text', 400);
   }
 
-  let out;
-  try {
-    out = await gemini.answer(sent);
-  } catch (err) {
-    // A question that never left this process must not cost the student their
-    // turn: too long, wrong shape, or no key on the server at all.
-    const local = err instanceof AiError && [400, 413, 503].includes(err.status);
-    if (local) throw err;
-    await calls().insertOne({
-      _id: await nextId('ai_calls'),
-      user_id: req.user.sub,
-      kind: String(sent.kind || 'question'),
-      ok: false,
-      created_at: nowStamp(),
-    });
-    throw err;
-  }
-
-  await calls().insertOne({
-    _id: await nextId('ai_calls'),
-    user_id: req.user.sub,
-    kind: out.kind,
-    ok: true,
-    // What was asked is not logged: the file is already on Atlas, and the question
-    // belongs to the student. Only its size is kept, which is all the quota needs.
-    question_chars: out.question_chars,
-    code_chars: out.code_chars,
-    answer_chars: out.answer.length,
-    model: out.model,
-    created_at: nowStamp(),
+  return metered(req, () => gemini.answer(sent), {
+    kind: (out) => out?.kind ?? String(sent.kind || 'question'),
+    row: (out) => ({
+      question_chars: out.question_chars,
+      code_chars: out.code_chars,
+      answer_chars: out.answer.length,
+    }),
   });
-  await prune();
+}));
 
-  const spent = await usedRecently(req.user.sub);
-  return {
-    ...out,
-    per_hour: config.ai.perHour,
-    left: Math.max(0, config.ai.perHour - spent),
+/// The teacher's QCM generator. Admin-only: it reads a whole lesson, and the key
+/// it spends belongs to the school, so a student with a textbook and a loop could
+/// empty it. The questions come back as data for the page to show - saving them
+/// is a separate call to `/api/docs`, so nothing reaches a student unread.
+router.post('/qcm', requireAuth, requireAdmin, call(async (req) => {
+  const sent = {
+    text: req.body?.text,
+    title: req.body?.title,
+    language: req.body?.language,
+    count: req.body?.count,
   };
+  if (sent.text !== undefined && typeof sent.text !== 'string') {
+    throw new AiError('text must be a string', 400);
+  }
+  return metered(req, () => gemini.generateQuiz(sent), {
+    kind: () => 'qcm',
+    row: (out) => ({
+      source_chars: out.source_chars,
+      questions: out.quizzes.length,
+      dropped: out.dropped,
+    }),
+  });
 }));
 
 export default router;

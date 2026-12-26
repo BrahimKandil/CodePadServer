@@ -12,8 +12,20 @@ export const config = {
   mongoUri: process.env.MONGODB_URI || '',
   dbName: process.env.MONGODB_DB || 'codepad',
   judge0Url: process.env.JUDGE0_URL || 'https://ce.judge0.com',
+  wandboxUrl: process.env.WANDBOX_URL || 'https://wandbox.org/api',
+  godboltUrl: process.env.GODBOLT_URL || 'https://godbolt.org',
   pistonUrl: process.env.PISTON_URL || 'https://emkc.org/api/v2/piston',
   pistonKey: process.env.PISTON_API_KEY || '',
+  // Keyless execution roundtable order and circuit-breaker timings.
+  // Failing providers cool down briefly so students fail over immediately.
+  exec: {
+    providers: (process.env.EXEC_PROVIDERS || 'wandbox,godbolt,judge0')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    providerTimeoutMs: Number(process.env.EXEC_PROVIDER_TIMEOUT_MS || 15000),
+    cooldownMs: Number(process.env.EXEC_COOLDOWN_MS || 120000),
+  },
   isDevSecret: !process.env.JWT_SECRET,
   // Judge0 CE is free, keyless and shared with the whole world: it starts
   // refusing submissions once too many are in flight. These numbers decide how
@@ -86,6 +98,12 @@ export const config = {
     maxAnswerChars: Number(process.env.AI_MAX_ANSWER_CHARS || 12000),
     maxOutputTokens: Number(process.env.AI_MAX_OUTPUT_TOKENS || 1024),
     temperature: Number(process.env.AI_TEMPERATURE || 0.2),
+    // The QCM generator reads a whole lesson instead of a question, so its input
+    // budget is the size of a page, and its output is JSON that must not be cut
+    // off inside an option. The ceiling on questions is the docs route's own.
+    maxRagChars: Number(process.env.AI_MAX_RAG_CHARS || 24000),
+    maxQuizQuestions: Number(process.env.AI_MAX_QUIZ_QUESTIONS || 10),
+    quizMaxOutputTokens: Number(process.env.AI_QUIZ_MAX_OUTPUT_TOKENS || 4096),
   },
   // The only way an account can become an admin. Listing usernames here means
   // the role is decided by whoever runs the server, not by whoever registers.

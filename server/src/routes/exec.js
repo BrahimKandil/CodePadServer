@@ -18,6 +18,7 @@ import {
   SandboxWaitTimeout,
   SandboxRejected,
 } from '../services/sandboxGate.js';
+import { roundtable } from '../services/sandboxProviders.js';
 
 const router = Router();
 
@@ -209,23 +210,12 @@ router.post('/', requireAuth, async (req, res) => {
     if (!res.writableEnded) controller.abort();
   });
 
-  const submit = () =>
-    fetch(`${config.judge0Url}/submissions?base64_encoded=false&wait=true`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        language_id: lang.id,
-        source_code: finalSource,
-        ...(stdin !== undefined ? { stdin } : {}),
-      }),
-      signal: controller.signal,
-    }).then(async (r) => {
-      // 429 and 5xx are the sandbox saying "not right now", which the gate
-      // answers by waiting and retrying instead of failing the run.
-      if (r.status === 429 || r.status >= 500) throw new SandboxBusy();
-      if (!r.ok) throw new SandboxRejected(`sandbox returned ${r.status}`);
-      return r.json();
-    });
+  const submit = () => roundtable.execute({
+    language,
+    source: finalSource,
+    stdin,
+    signal: controller.signal,
+  });
 
   let data;
   try {
@@ -234,7 +224,7 @@ router.post('/', requireAuth, async (req, res) => {
     if (err?.name === 'AbortError') return;
     if (err instanceof SandboxRejected) return res.status(502).json({ error: err.message });
     if (err instanceof SandboxBusy) {
-      return res.status(502).json({ error: 'The sandbox is busy and refused the run. Try again in a moment.' });
+      return res.status(502).json({ error: 'All sandboxes are busy right now. Try again in a moment.' });
     }
     if (err instanceof SandboxQueueFull) {
       return res.status(503).json({ error: 'Too many runs are waiting already. Try again in a moment.' });
@@ -247,8 +237,9 @@ router.post('/', requireAuth, async (req, res) => {
 
   try {
     const stdout = data.stdout ?? '';
-    const stderr = [data.compile_output, data.stderr].filter(Boolean).join('\n');
-    const exit_code = data.status?.id === 3 ? 0 : (data.status?.id ?? 1);
+    const stderr = data.stderr ?? '';
+    const exit_code = data.exit_code ?? 0;
+    const provider = data.provider;
 
     // `id` (from nextId) and `created_at` are what GET /history returns, so both
     // are set explicitly here: the numeric id the client casts and the same
@@ -265,7 +256,13 @@ router.post('/', requireAuth, async (req, res) => {
       created_at: nowStamp(),
     });
 
-    res.json({ stdout, stderr, exit_code, ...(withLibs.used.length > 0 ? { libs: withLibs.used } : {}) });
+    res.json({
+      stdout,
+      stderr,
+      exit_code,
+      ...(provider ? { provider } : {}),
+      ...(withLibs.used.length > 0 ? { libs: withLibs.used } : {}),
+    });
   } catch {
     return res.status(502).json({ error: 'sandbox returned an unreadable result' });
   }
@@ -274,7 +271,10 @@ router.post('/', requireAuth, async (req, res) => {
 // Lets the app (and a demo) see what the queue is doing instead of guessing
 // from a slow Run.
 router.get('/queue', requireAuth, (req, res) => {
-  res.json(sandboxGate.stats());
+  res.json({
+    ...sandboxGate.stats(),
+    providers: roundtable.stats(),
+  });
 });
 
 router.get('/history', requireAuth, async (req, res) => {

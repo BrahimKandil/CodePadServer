@@ -782,6 +782,53 @@ test('the HTTP API on MongoDB', async (t) => {
     await col('ai_calls').deleteMany({ user_id: state.stuId });
   });
 
+  // The QCM generator is the same proxy behind a stricter door, so the contract
+  // worth proving over HTTP is who may ask and what it costs. The JSON parsing is
+  // proven in `ai.test.js`, against a scripted Google.
+  await t.test('the QCM generator is admin-only and pays from the same hour', async () => {
+    const { config } = await import('../src/config.js');
+    assert.equal((await http('POST', '/api/ai/qcm', { body: { text: 'x'.repeat(80) } })).status, 401);
+    assert.equal((await http('POST', '/api/ai/qcm', {
+      token: state.stuToken, body: { text: 'x'.repeat(80) },
+    })).status, 403, 'a student cannot spend the school key writing exams');
+
+    const shape = await http('POST', '/api/ai/qcm', { token: state.adminToken, body: { text: 7 } });
+    assert.equal(shape.status, 400);
+    assert.equal(shape.json.error, 'text must be a string');
+
+    // No key is an answer of its own, it is not metered, and it arrives before the
+    // material is ever read.
+    const key = config.ai.key;
+    config.ai.key = '';
+    const off = await http('POST', '/api/ai/qcm', { token: state.adminToken, body: { text: 'a lesson '.repeat(10) } });
+    assert.equal(off.status, 503);
+    assert.match(off.json.error, /GEMINI_API_KEY/);
+    assert.equal(await col('ai_calls').countDocuments({ user_id: state.adminId }), 0);
+    config.ai.key = key;
+
+    // One budget, two routes: a teacher who asked fifteen questions of the assistant
+    // has no quiz either, and the refusal is answered before the key is dialed.
+    const stamp = nowStamp();
+    const rows = [];
+    for (let i = 0; i < config.ai.perHour; i += 1) {
+      rows.push({ _id: await nextId('ai_calls'), user_id: state.adminId, created_at: stamp, ok: true });
+    }
+    await col('ai_calls').insertMany(rows);
+    const spent = await http('POST', '/api/ai/qcm', { token: state.adminToken, body: { text: 'a lesson '.repeat(10) } });
+    assert.equal(spent.status, 429);
+    assert.match(spent.json.error, new RegExp(`${config.ai.perHour} questions an hour`));
+    assert.equal(await col('ai_calls').countDocuments({ user_id: state.adminId }), config.ai.perHour,
+      'a refused quiz generation is free');
+    await col('ai_calls').deleteMany({ user_id: state.adminId });
+
+    // The admin page sizes its file box from these two numbers, so they are part of
+    // the answer and not of a second request.
+    const status = await http('GET', '/api/ai/status', { token: state.adminToken });
+    assert.deepEqual(status.json.quiz, {
+      max_chars: config.ai.maxRagChars, max_questions: config.ai.maxQuizQuestions,
+    });
+  });
+
   // The git routes hold no collection and never dial github in this suite, so what
   // is checked here is the door: who may ask, and what an answer may contain. The
   // requests that would reach github live in `git.test.js`, against a fake one.

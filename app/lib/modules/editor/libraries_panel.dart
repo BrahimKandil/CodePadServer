@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/present.dart';
 import '../../core/code_font.dart';
 import '../../core/state.dart';
 import 'project.dart';
@@ -97,10 +98,9 @@ Future<void> showLibrariesPanel(
   List<ProjectFile> files = const [],
   String? currentPath,
 }) {
-  return showModalBottomSheet<void>(
+  return showPanelSheet<void>(
     context: context,
     isScrollControlled: true,
-    useSafeArea: true,
     builder: (_) => _LibrariesPanel(language: language, files: files, currentPath: currentPath),
   );
 }

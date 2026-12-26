@@ -178,7 +178,7 @@ class _GitPanelState extends State<_GitPanel> {
   Future<void> _pickRepo() async {
     if (_repos.isEmpty) await _loadRepos();
     if (!mounted || _repos.isEmpty) return;
-    final picked = await showDialog<String>(
+    final picked = await showPanelDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('Repositories this token can see'),

@@ -196,3 +196,117 @@ test('the assistant prompt is built from what the editor holds', async (t) => {
       (err) => err.status === 502 && /unreadable/.test(err.message));
   });
 });
+
+/// A quiz is the one answer this server has to *parse* instead of read, so what is
+/// worth proving is the contract: what the model is asked for, and exactly which
+/// items survive the trip into `docs.quizzes` (which refuses what `readQuiz` lets
+/// through, so a refused item here is a silently shorter quiz on the student side).
+const LESSON = 'Python lists are ordered and changeable. nums.append(5) adds at the end. '
+  + 'sorted(nums) returns a new list and leaves nums alone.';
+const ONE = [{ question: 'Which one leaves the original alone?',
+  options: ['nums.sort()', 'sorted(nums)', 'nums.append(5)'], answer_index: 1 }];
+
+test('the QCM generator answers in JSON the documentation route can store', async (t) => {
+  const QUIZ = { ...LAX, maxRagChars: 600, maxPromptChars: 1200, maxQuizQuestions: 4, quizMaxOutputTokens: 512 };
+  const withReply = (text) => {
+    const gh = fakeGemini({ replies: { candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] } });
+    return { gh, c: client({ fetchImpl: gh.fetchImpl, limits: QUIZ }) };
+  };
+
+  await t.test('a server with no key says so, and dials nothing', async () => {
+    const gh = fakeGemini();
+    const noKey = createGemini({ key: '', fetchImpl: gh.fetchImpl, limits: QUIZ });
+    await assert.rejects(noKey.generateQuiz({ text: LESSON }),
+      (err) => err instanceof AiError && err.status === 503 && /GEMINI_API_KEY/.test(err.message));
+    assert.deepEqual(gh.calls, [], 'the refusal is local, so the hour is untouched');
+  });
+
+  await t.test('the material, the count and the topic all travel in the prompt', async () => {
+    const { gh, c } = withReply(JSON.stringify(ONE));
+    const out = await c.generateQuiz({ text: LESSON, title: 'Python lists', language: 'python', count: 3 });
+    assert.equal(gh.calls.length, 1);
+    assert.ok(!gh.calls[0].url.includes(KEY));
+    const body = gh.calls[0].body;
+    const text = body.contents[0].parts[0].text;
+    assert.match(text, /Write 3 multiple-choice questions/);
+    assert.match(text, /Topic: Python lists \(python\)/);
+    assert.match(text, /--- MATERIAL START ---[\s\S]*sorted\(nums\)[\s\S]*--- MATERIAL END ---/);
+    assert.match(body.systemInstruction.parts[0].text, /JSON array and nothing else/);
+    assert.equal(body.generationConfig.maxOutputTokens, 512, 'a quiz cut inside an option is not a quiz');
+    assert.deepEqual(out.quizzes, ONE);
+    assert.deepEqual([out.dropped, out.asked, out.source_chars], [0, 3, LESSON.length]);
+  });
+
+  await t.test('a fenced, narrated or wrapped answer is still read', async () => {
+    const cases = [
+      '```json\n' + JSON.stringify(ONE) + '\n```',
+      'Here are your questions:\n' + JSON.stringify(ONE) + '\nHope that helps!',
+      JSON.stringify({ questions: ONE }),
+    ];
+    for (const [i, text] of cases.entries()) {
+      const { c } = withReply(text);
+      const out = await c.generateQuiz({ text: LESSON });
+      assert.deepEqual(out.quizzes, ONE, `reply ${i}`);
+    }
+  });
+
+  await t.test('an unusable question is dropped and counted, not saved', async () => {
+    const { c } = withReply(JSON.stringify([
+      ONE[0],
+      { question: 'no such answer', options: ['a', 'b'], answer_index: 5 },
+      { question: 'one option only', options: ['a'], answer_index: 0 },
+      { question: '   ', options: ['a', 'b'], answer_index: 0 },
+      { options: ['a', 'b'], answer_index: 0 },
+    ]));
+    const out = await c.generateQuiz({ text: LESSON });
+    assert.deepEqual(out.quizzes, ONE);
+    assert.equal(out.dropped, 4, 'the teacher has to see that the model came up short');
+  });
+
+  await t.test('an option longer than the docs route accepts is trimmed, not lost', async () => {
+    const { c } = withReply(JSON.stringify([
+      { question: 'Long?', options: ['x'.repeat(260), 'short'], answer_index: 1 },
+    ]));
+    const out = await c.generateQuiz({ text: LESSON });
+    assert.equal(out.quizzes[0].options[0].length, 200);
+  });
+
+  await t.test('the count is clamped to what this server will pay for', async () => {
+    const { gh, c } = withReply(JSON.stringify(ONE));
+    const out = await c.generateQuiz({ text: LESSON, count: 99 });
+    assert.equal(out.asked, 4, 'maxQuizQuestions is the ceiling, not whatever was sent');
+    assert.match(gh.calls[0].body.contents[0].parts[0].text, /Write 4 multiple-choice questions/);
+    assert.equal((await c.generateQuiz({ text: LESSON, count: 0 })).asked, 4, 'a zero asks for the default');
+  });
+
+  await t.test('oversized or empty material is refused before anything is dialed', async () => {
+    const gh = fakeGemini();
+    const c = client({ fetchImpl: gh.fetchImpl, limits: QUIZ });
+    await assert.rejects(c.generateQuiz({ text: 'x'.repeat(601) }),
+      (err) => err.status === 413 && /max 600/.test(err.message));
+    await assert.rejects(c.generateQuiz({ text: 'a page of one line' }),
+      (err) => err.status === 400 && /nothing to make questions from/.test(err.message));
+    await assert.rejects(c.generateQuiz({}), (err) => err.status === 400);
+    assert.deepEqual(gh.calls, [], 'nothing of this reached Google');
+  });
+
+  await t.test('no quiz at all is an error rather than a silent empty page', async () => {
+    const prose = withReply('I could not write questions about that.');
+    await assert.rejects(prose.c.generateQuiz({ text: LESSON }),
+      (err) => err.status === 502 && /did not return a list/.test(err.message));
+
+    const empty = withReply('[]');
+    await assert.rejects(empty.c.generateQuiz({ text: LESSON }),
+      (err) => err.status === 502 && /do not carry their own answer/.test(err.message));
+
+    const blocked = fakeGemini({ replies: { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' }, candidates: [] } });
+    await assert.rejects(client({ fetchImpl: blocked.fetchImpl, limits: QUIZ }).generateQuiz({ text: LESSON }),
+      (err) => err.status === 422 && /prohibited_content/.test(err.message));
+  });
+
+  await t.test('a quiz cut short by the token budget says so', async () => {
+    const gh = fakeGemini({ replies: { candidates: [{ content: { parts: [{ text: JSON.stringify(ONE) }] }, finishReason: 'MAX_TOKENS' }] } });
+    const out = await client({ fetchImpl: gh.fetchImpl, limits: QUIZ }).generateQuiz({ text: LESSON });
+    assert.equal(out.truncated, true, 'generate again with fewer questions, do not store half of it');
+  });
+});

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/present.dart';
 import '../../core/state.dart';
 import '../../core/tab_clock.dart';
 
@@ -31,7 +32,7 @@ class _ForumScreenState extends State<ForumScreen> with ReloadsOnTabTap<ForumScr
   }
 
   Future<void> _newThread() async {
-    final created = await showDialog<bool>(context: context, builder: (_) => const _NewThreadDialog());
+    final created = await showPanelDialog<bool>(context: context, builder: (_) => const _NewThreadDialog());
     if (created == true) _load();
   }
 

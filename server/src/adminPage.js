@@ -358,6 +358,111 @@ async function docs() {
       go('docs');
     }));
   main.appendChild(form);
+  main.appendChild(quizMaker());
+}
+
+/// The QCM generator. A file is read here in the browser (FileReader), sent as
+/// text to this same server, and comes back as the JSON the editor above already
+/// understands - so there is no upload route and nothing stored until the teacher
+/// presses "Create the page" after having read the questions.
+function quizMaker() {
+  var wrap = el('form');
+  add(wrap, el('h2', null, 'Generate a QCM from a file or a page'));
+  var source = field('material: the text of a lesson (or pick a file below)', '', true);
+  source.box.rows = 8;
+  var pick = el('input');
+  pick.type = 'file';
+  pick.accept = '.txt,.md,.markdown,.html,.htm,.json,.csv,.rst';
+  var slug = field('slug for the new page', '');
+  var lang = field('language', 'python');
+  var title = field('title', '');
+  var ask = field('how many questions (max 10)', '6');
+  var status = el('p', 'dim', 'A text file is read on this computer and sent as text; a pdf or a word '
+    + 'document has to be copied into the box above. Nothing is saved until the last button.');
+  var out = el('div');
+
+  pick.addEventListener('change', function () {
+    var f = pick.files && pick.files[0];
+    if (!f) return;
+    if (f.size > 400000) {
+      status.className = 'err';
+      status.textContent = f.name + ' is ' + f.size + ' bytes, which is more than the assistant can read.';
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      source.box.value = String(reader.result || '');
+      status.className = 'dim';
+      status.textContent = f.name + ': ' + source.box.value.length + ' characters read on this page.';
+      if (!title.box.value) title.box.value = f.name.replace(/\.[a-z0-9]+$/i, '');
+    };
+    reader.onerror = function () {
+      status.className = 'err';
+      status.textContent = 'the browser could not read that file.';
+    };
+    reader.readAsText(f);
+  });
+
+  var made = null;
+  function showQuestions() {
+    out.textContent = '';
+    if (!made) return;
+    add(out, el('h2', null, made.quizzes.length + ' questions'
+      + (made.dropped ? ' (' + made.dropped + ' came back unusable and were left out)' : '')));
+    made.quizzes.forEach(function (q, i) {
+      var card = el('div', 'card');
+      card.appendChild(el('p', null, (i + 1) + '. ' + q.question));
+      q.options.forEach(function (o, j) {
+        card.appendChild(el('p', j === q.answer_index ? 'ok' : 'dim',
+          (j === q.answer_index ? '\u2713 ' : '\u2022 ') + o));
+      });
+      out.appendChild(card);
+    });
+    add(out, el('h2', null, 'Or correct them before saving'));
+    var raw = field('questions (JSON)', JSON.stringify(made.quizzes, null, 2), true);
+    raw.box.rows = 16;
+    out.appendChild(raw.wrap);
+    out._box = raw.box;
+  }
+
+  var actions = el('div', 'row');
+  actions.appendChild(button('Generate', async function () {
+    status.className = 'dim';
+    status.textContent = 'Asking the assistant...';
+    var r = await api('POST', '/api/ai/qcm', {
+      text: source.box.value,
+      title: title.box.value.trim(),
+      language: lang.box.value.trim(),
+      count: Number(ask.box.value) || undefined,
+    });
+    made = r;
+    status.textContent = r.left + ' assistant questions are left on this account this hour.'
+      + (r.truncated ? ' This answer was cut short: generate again with fewer questions.' : '');
+    showQuestions();
+  }));
+  actions.appendChild(button('Create the page with these questions', async function () {
+    if (!made) throw new Error('generate the questions first');
+    var quizzes;
+    try { quizzes = out._box ? JSON.parse(out._box.value) : made.quizzes; }
+    catch (e) { throw new Error('the questions box is not valid JSON: ' + e.message); }
+    var newSlug = slug.box.value.trim();
+    await api('POST', '/api/docs', {
+      slug: newSlug, language: lang.box.value.trim(),
+      title: title.box.value.trim(), body: source.box.value,
+    });
+    try {
+      await api('PUT', '/api/docs/' + encodeURIComponent(newSlug), { quizzes: quizzes });
+    } catch (e) {
+      status.className = 'err';
+      status.textContent = 'The page exists, but its questions were refused: ' + e.message
+        + ' - open it from the list above and fix the box there.';
+      return;
+    }
+    status.className = 'ok';
+    status.textContent = 'Created ' + newSlug + ' with ' + quizzes.length + ' questions.';
+  }));
+  add(wrap, source.wrap, pick, status, slug.wrap, lang.wrap, title.wrap, ask.wrap, actions, out);
+  return wrap;
 }
 
 async function docDetail(slug) {
@@ -374,7 +479,24 @@ async function docDetail(slug) {
   var note = el('p', 'dim', 'The answers are visible here because this is the only page allowed to see them; '
     + 'the students get the same questions without them.');
   form.appendChild(note);
+  var ask = field('how many questions to generate (max 10)', '6');
+  form.appendChild(ask.wrap);
   var actions = el('div', 'row');
+  actions.appendChild(button('Generate questions from this page', async function () {
+    note.className = 'dim';
+    note.textContent = 'Asking the assistant...';
+    var r = await api('POST', '/api/ai/qcm', {
+      text: body.box.value,
+      title: title.box.value.trim(),
+      language: lang.box.value.trim(),
+      count: Number(ask.box.value) || undefined,
+    });
+    quiz.box.value = JSON.stringify(r.quizzes, null, 2);
+    note.className = 'ok';
+    note.textContent = r.quizzes.length + ' questions written into the box above'
+      + (r.dropped ? ' (' + r.dropped + ' came back unusable and were left out)' : '')
+      + '. Read them, correct what is wrong, then press Save - nothing is stored yet.';
+  }));
   actions.appendChild(button('Save', async function () {
     var quizzes;
     try { quizzes = JSON.parse(quiz.box.value); }

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/api_client.dart';
+import '../../core/app_theme.dart';
+import '../../core/present.dart';
 import '../../core/code_font.dart';
 import '../../core/state.dart';
 import '../../core/html_preview.dart';
@@ -281,7 +283,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _toast('No project on this account yet. Save one first.');
         return;
       }
-      final picked = await showDialog<Map<String, dynamic>>(
+      final picked = await showPanelDialog<Map<String, dynamic>>(
         context: context,
         builder: (ctx) => SimpleDialog(
           title: const Text('Open from the account'),
@@ -310,7 +312,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _loadCloudProject(Map<String, dynamic> row) async {
-    final replace = await showDialog<bool>(
+    final replace = await showPanelDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Open this project?'),
@@ -662,7 +664,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<String?> _askSaveChanges(String fileName) {
-    return showDialog<String>(
+    return showPanelDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Save changes to $fileName?'),
@@ -722,7 +724,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _newFile() async {
-    final res = await showDialog<_NewFileResult>(
+    final res = await showPanelDialog<_NewFileResult>(
       context: context,
       builder: (_) => _NewFileDialog(
         folders: _allFolders(),
@@ -751,7 +753,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _newFolder() async {
-    final name = await showDialog<String>(
+    final name = await showPanelDialog<String>(
       context: context,
       builder: (_) => const _NewFolderDialog(),
     );
@@ -781,7 +783,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _confirmDeleteFile(ProjectFile f) async {
-    final ok = await showDialog<bool>(
+    final ok = await showPanelDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Delete ${f.path}?'),
@@ -879,7 +881,7 @@ class _EditorScreenState extends State<EditorScreen> {
           'to sync, or import files from this device instead.');
       return;
     }
-    final choice = await showDialog<String>(
+    final choice = await showPanelDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text('Sync as $user'),
@@ -897,12 +899,12 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'pull'),
-            child: ListTile(
+            child: const ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.cloud_download_outlined),
-              title: const Text('Take the files from the server'),
-              subtitle: const Text('pick a project of this account, this device follows'),
+              leading: Icon(Icons.cloud_download_outlined),
+              title: Text('Take the files from the server'),
+              subtitle: Text('pick a project of this account, this device follows'),
             ),
           ),
         ],
@@ -1759,7 +1761,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           .clamp(0.0, (box.maxWidth - 320).clamp(0.0, box.maxWidth)),
                       top: (caret.position.dy + caret.lineHeight + 4).clamp(
                           0.0, (box.maxHeight - 44).clamp(0.0, box.maxHeight)),
-                      child: _suggestionPopup(theme),
+                      child: _suggestionPopup(AppTheme.panel),
                     ),
                 ],
               ),
@@ -1770,12 +1772,16 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  /// The completion list floats over dark code, so it gets the light popup surface
+  /// like every other popup: the words are what the student is choosing, and they
+  /// have to be readable at a glance.
   Widget _suggestionPopup(ThemeData theme) {
     final maxH = MediaQuery.sizeOf(context).height * .3;
     return Material(
-      color: const Color(0xFF161F2A),
+      color: AppTheme.panelBackground,
       borderRadius: BorderRadius.circular(10),
       elevation: 8,
+      shadowColor: const Color(0x66000000),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH, maxWidth: 320),
         child: Column(
@@ -1795,9 +1801,12 @@ class _EditorScreenState extends State<EditorScreen> {
             Container(
               alignment: Alignment.centerRight,
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
+              ),
               child: Text('Tab to accept',
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: const Color(0xFF8B949E))),
+                      ?.copyWith(color: const Color(0xFF57606A))),
             ),
           ],
         ),
@@ -1818,7 +1827,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     : Icons.tag,
             size: 14,
             color:
-                s.importLine != null ? const Color(0xFFF59E0B) : const Color(0xFF7EE787),
+                s.importLine != null ? const Color(0xFFB45309) : const Color(0xFF1A7F37),
           ),
           const SizedBox(width: 8),
           Flexible(
@@ -1828,7 +1837,7 @@ class _EditorScreenState extends State<EditorScreen> {
               style: const TextStyle(
                 fontFamily: kCodeFontFamily,
                 fontSize: 13,
-                color: Color(0xFFE6EDF3),
+                color: Color(0xFF1F2933),
               ),
             ),
           ),
@@ -1836,7 +1845,7 @@ class _EditorScreenState extends State<EditorScreen> {
             const SizedBox(width: 8),
             Text(
               s.importLine != null ? 'needs import' : s.hint!,
-              style: const TextStyle(fontSize: 11, color: Color(0xFF8B949E)),
+              style: const TextStyle(fontSize: 11, color: Color(0xFF57606A)),
             ),
           ],
         ],

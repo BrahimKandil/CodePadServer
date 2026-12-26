@@ -18,10 +18,10 @@ Future<void> main() async {
   // the session visible together, so no module has to import the other.
   api.onRefreshed = setSession;
   // Before the first frame: a remembered address must already be in use when
-  // the tabs make their first request.
+  // the tabs make their first request.!
   await ServerSettings.restore();
   await restoreSession();
-  // The invitation inbox is shared by the Editor's bell and its tree, so it is
+  // The invitation inbox is shared by the Editor's bell an d its tree, so it is
   // started once here, with a session already in place to authenticate with.
   shares.start();
   // The floating assistant is painted the moment the Editor exists, so whether this
