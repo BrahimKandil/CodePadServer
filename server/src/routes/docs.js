@@ -24,6 +24,20 @@ const publicQuizzes = (list) => (list || []).map((q, i) => ({
 /// and run with 'i' instead of pasted raw into a regex.
 const likeRx = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
+/// Turns a human title or pasted URL into a safe route slug so `GET /:slug`
+/// and Vercel's path router never break on spaces or slashes.
+export function slugify(input) {
+  return String(input || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//i, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+}
+
 // Original starter content (not copied from any reference site).
 const SEED = [
   {
@@ -317,12 +331,16 @@ router.get('/', optionalAuth, async (req, res) => {
   const filter = {};
   if (language) filter.language = language;
   if (q) filter.$or = [{ title: likeRx(q) }, { body: likeRx(q) }];
-  const list = rows(await docs().find(filter, { projection: { slug: 1, language: 1, title: 1 } })
+  const list = rows(await docs().find(filter, { projection: { slug: 1, language: 1, title: 1, quizzes: 1 } })
     .sort({ title: 1 }).toArray());
   const progress = req.user ? await progressMap(req.user.sub, list.map((r) => r.id)) : new Map();
   res.json({
     items: list.map((r) => ({
-      slug: r.slug, language: r.language, title: r.title,
+      id: r.id,
+      slug: r.slug,
+      language: r.language,
+      title: r.title,
+      quiz_count: Array.isArray(r.quizzes) ? r.quizzes.length : 0,
       progress: progress.get(r.id) ?? null,
     })),
   });
@@ -362,20 +380,47 @@ router.post('/:slug/quiz/submit', requireAuth, async (req, res) => {
 });
 
 router.post('/', requireAuth, requireAdmin, async (req, res) => {
-  const { slug, language, title, body } = req.body || {};
-  if (!slug || !language || !title || !body) return res.status(400).json({ error: 'slug, language, title, body required' });
+  const { language, title, body, quizzes: rawQuizzes } = req.body || {};
+  const cleanTitle = String(title ?? '').trim().slice(0, 120);
+  const cleanLang = String(language ?? '').trim().toLowerCase().slice(0, 40);
+  const cleanBody = String(body ?? '');
+  const slug = slugify(req.body?.slug || cleanTitle);
+  if (!slug || !cleanLang || !cleanTitle || !cleanBody.trim()) {
+    return res.status(400).json({ error: 'title, language, and lesson content are required' });
+  }
+  if (cleanBody.length > 200_000) return res.status(400).json({ error: 'lesson content is too long' });
+  let quizzes = [];
+  if (rawQuizzes !== undefined) {
+    const parsed = readQuizzes(rawQuizzes);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    quizzes = parsed.quizzes;
+  }
   if (await docs().findOne({ slug }, { projection: { _id: 1 } })) {
-    return res.status(409).json({ error: 'slug already exists' });
+    return res.status(409).json({ error: 'a course with this name/slug already exists' });
   }
   try {
+    const id = await nextId('docs');
     await docs().insertOne({
-      _id: await nextId('docs'), slug, language, title, body, quizzes: [],
+      _id: id, slug, language: cleanLang, title: cleanTitle, body: cleanBody, quizzes,
     });
-    res.status(201).json({ slug });
+    res.status(201).json({ id, slug });
   } catch {
     // The unique slug index still wins a race with the check above.
-    res.status(409).json({ error: 'slug already exists' });
+    res.status(409).json({ error: 'a course with this name/slug already exists' });
   }
+});
+
+/// Numeric-id routes let the admin panel open, fix, and delete even legacy
+/// courses whose slugs contain slashes (e.g. a pasted URL).
+router.get('/by-id/:id/full', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(404).json({ error: 'doc not found' });
+  const doc = row(await docs().findOne({ _id: id }));
+  if (!doc) return res.status(404).json({ error: 'doc not found' });
+  res.json({
+    id: doc.id, slug: doc.slug, language: doc.language, title: doc.title, body: doc.body,
+    quizzes: doc.quizzes || [],
+  });
 });
 
 /// Admin only, and the one place `answer_index` leaves the server: an editor
@@ -386,7 +431,7 @@ router.get('/:slug/full', requireAuth, requireAdmin, async (req, res) => {
   const doc = row(await docs().findOne({ slug: req.params.slug }));
   if (!doc) return res.status(404).json({ error: 'doc not found' });
   res.json({
-    slug: doc.slug, language: doc.language, title: doc.title, body: doc.body,
+    id: doc.id, slug: doc.slug, language: doc.language, title: doc.title, body: doc.body,
     quizzes: doc.quizzes || [],
   });
 });
@@ -413,43 +458,77 @@ const readQuizzes = (raw) => {
   return { quizzes };
 };
 
+async function applyDocUpdate(doc, body) {
+  const set = {};
+  if (body?.slug !== undefined) {
+    const slug = slugify(body.slug);
+    if (!slug) return { status: 400, error: 'slug cannot be empty' };
+    if (slug !== doc.slug) {
+      const taken = await docs().findOne({ slug, _id: { $ne: doc._id } }, { projection: { _id: 1 } });
+      if (taken) return { status: 409, error: 'another course already uses that slug' };
+      set.slug = slug;
+    }
+  }
+  if (body?.title !== undefined) {
+    const title = String(body.title).trim().slice(0, 120);
+    if (!title) return { status: 400, error: 'title cannot be empty' };
+    set.title = title;
+  }
+  if (body?.language !== undefined) set.language = String(body.language).trim().toLowerCase().slice(0, 40);
+  if (body?.body !== undefined) {
+    const text = String(body.body);
+    if (!text.trim()) return { status: 400, error: 'body cannot be empty' };
+    if (text.length > 200_000) return { status: 400, error: 'body too long' };
+    set.body = text;
+  }
+  if (body?.quizzes !== undefined) {
+    const parsed = readQuizzes(body.quizzes);
+    if (parsed.error) return { status: 400, error: parsed.error };
+    set.quizzes = parsed.quizzes;
+  }
+  if (Object.keys(set).length === 0) return { status: 400, error: 'nothing to change' };
+  await docs().updateOne({ _id: doc._id }, { $set: set });
+  return { status: 200, data: { id: doc._id, slug: set.slug ?? doc.slug, changed: Object.keys(set) } };
+}
+
+router.put('/by-id/:id', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(404).json({ error: 'doc not found' });
+  const doc = await docs().findOne({ _id: id });
+  if (!doc) return res.status(404).json({ error: 'doc not found' });
+  const out = await applyDocUpdate(doc, req.body);
+  if (out.error) return res.status(out.status).json({ error: out.error });
+  res.json(out.data);
+});
+
 router.put('/:slug', requireAuth, requireAdmin, async (req, res) => {
   const doc = await docs().findOne({ slug: req.params.slug });
   if (!doc) return res.status(404).json({ error: 'doc not found' });
+  const out = await applyDocUpdate(doc, req.body);
+  if (out.error) return res.status(out.status).json({ error: out.error });
+  res.json(out.data);
+});
 
-  const set = {};
-  if (req.body?.title !== undefined) {
-    const title = String(req.body.title).trim().slice(0, 120);
-    if (!title) return res.status(400).json({ error: 'title cannot be empty' });
-    set.title = title;
-  }
-  if (req.body?.language !== undefined) set.language = String(req.body.language).trim().toLowerCase();
-  if (req.body?.body !== undefined) {
-    const body = String(req.body.body);
-    if (!body.trim()) return res.status(400).json({ error: 'body cannot be empty' });
-    if (body.length > 200_000) return res.status(400).json({ error: 'body too long' });
-    set.body = body;
-  }
-  if (req.body?.quizzes !== undefined) {
-    const parsed = readQuizzes(req.body.quizzes);
-    if (parsed.error) return res.status(400).json({ error: parsed.error });
-    set.quizzes = parsed.quizzes;
-  }
-  if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing to change' });
+async function removeDoc(doc) {
+  await docs().deleteOne({ _id: doc._id });
+  // The attempts hang on `doc_id`; left behind they would keep counting towards
+  // the roster's quiz totals for a page that no longer exists.
+  await attempts().deleteMany({ doc_id: doc._id });
+}
 
-  // A page is the seed of its own slug, so an admin who renames it must not
-  // expect `ensureSeed()` to hand the old one back on the next boot.
-  await docs().updateOne({ _id: doc._id }, { $set: set });
-  res.json({ slug: doc.slug, changed: Object.keys(set) });
+router.delete('/by-id/:id', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(404).json({ error: 'doc not found' });
+  const doc = await docs().findOne({ _id: id }, { projection: { _id: 1 } });
+  if (!doc) return res.status(404).json({ error: 'doc not found' });
+  await removeDoc(doc);
+  res.status(204).end();
 });
 
 router.delete('/:slug', requireAuth, requireAdmin, async (req, res) => {
   const doc = await docs().findOne({ slug: req.params.slug }, { projection: { _id: 1 } });
   if (!doc) return res.status(404).json({ error: 'doc not found' });
-  await docs().deleteOne({ _id: doc._id });
-  // The attempts hang on `doc_id`; left behind they would keep counting towards
-  // the roster's quiz totals for a page that no longer exists.
-  await attempts().deleteMany({ doc_id: doc._id });
+  await removeDoc(doc);
   res.status(204).end();
 });
 
